@@ -33,8 +33,9 @@ SCHEMA = 2
 BLOCKY = {"FAIL", "CHALLENGE", "RATELIMIT", "DROP", "TIMEOUT", "SOCKS"}
 VERDICTS = BLOCKY | {"PASS", "CERT", "WARN"}
 MAX_RESULT_BYTES = 131072
-DEFAULT_BODY_BYTES = 1048576
 MAX_SUPPORTED_BODY_BYTES = 10485760
+DEFAULT_BODY_BYTES = MAX_SUPPORTED_BODY_BYTES
+PREFLIGHT_BODY_BYTES = 1048576
 # These are retained metadata bounds, independent of curl's follow budget.
 # Read private headers only here, before their request directory is removed.
 MAX_REDIRECT_HEADER_BYTES = 262144
@@ -114,7 +115,7 @@ def arguments(argv):
         type=body_limit,
         default=DEFAULT_BODY_BYTES,
         metavar="SIZE",
-        help="target response limit, 1 byte to 10 MiB (default: 1 MiB). "
+        help="target response limit, 1 byte to 10 MiB (default: 10 MiB). "
         "Use whole bytes or a case-insensitive KiB/MiB suffix, e.g. 512KiB or 10MiB.",
     )
     p.add_argument(
@@ -1233,8 +1234,8 @@ class Engine:
 
             try:
                 with (directory / "body").open("rb") as stream:
-                    body = stream.read(DEFAULT_BODY_BYTES + 1)
-                if len(body) >= DEFAULT_BODY_BYTES:
+                    body = stream.read(PREFLIGHT_BODY_BYTES + 1)
+                if len(body) >= PREFLIGHT_BODY_BYTES:
                     raise ValueError("verification body exceeds bound")
                 value = json.loads(
                     body, object_pairs_hook=unique_object, parse_constant=invalid_constant
