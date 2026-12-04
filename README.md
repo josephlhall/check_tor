@@ -138,7 +138,7 @@ scan. The following options apply to ordinary scans and detailed measurements.
 | `--proxy HOST:PORT` | `localhost:9050` | Tor SOCKS endpoint. Use brackets around an IPv6 literal. |
 | `--circuits N` | `3` | Maximum Tor attempts for failure-driven retries, from 1 to 100. |
 | `--max-redirects N` | `10` | Redirects curl may follow per Tor or comparison probe, from 0 to 100. |
-| `--max-body-bytes SIZE` | `1MiB` | Maximum bytes retained from each target response on either route, from 1 byte through 10 MiB. |
+| `--max-body-bytes SIZE` | `10MiB` | Maximum bytes retained from each target response on either route, from 1 byte through 10 MiB. |
 | `--timeout-preflight N` | `20` | Each Tor verification request’s timeout in seconds, from 1 to 3600. |
 | `--timeout-first N` | `180` | First Tor attempt's timeout in seconds, from 1 to 3600. |
 | `--timeout-retry N` | `180` | Later Tor attempts' timeout in seconds, from 1 to 3600. |
@@ -162,15 +162,17 @@ its normal classification. Reaching the limit triggers neither a failure
 retry nor a conditional comparison. Explicit fixed trials and always-controls
 in detailed mode still apply. The Tor preflight never follows redirects.
 
-Use `--max-body-bytes 10MiB` to inspect larger responses. Supply a whole
-number of bytes (for example, `10485760`) or attach a case-insensitive
-`KiB` or `MiB` suffix, as in `512KiB`. One KiB is 1,024 bytes and one MiB
-is 1,048,576 bytes. The scanner applies the cap separately to each Tor and
-direct target probe, including repeated trials. Reaching it is inconclusive
-even when curl reports HTTP 200. Larger caps can increase download and
-inspection time and temporary disk use, especially with concurrent workers.
-Request timeouts still apply. Tor preflight has its own fixed 1 MiB cap and
-fails verification if it reaches that cap.
+Field scans encountered responses larger than 1 MiB, so the scanner now
+retains up to 10 MiB (10,485,760 bytes) per target response. Use
+`--max-body-bytes 1MiB` to match the previous limit. The option accepts whole
+bytes or a case-insensitive `KiB` or `MiB` suffix, as in `512KiB`.
+
+The cap applies separately to each Tor and direct target probe, including
+repeated trials. A response that reaches the cap is inconclusive even if
+curl reports HTTP 200. Larger caps can increase download and inspection time
+and temporary disk use, especially with concurrent workers. Request timeouts
+still apply. Tor preflight has its own fixed 1 MiB cap and fails verification
+if it reaches that cap.
 
 ### HTTPS certificate verification
 

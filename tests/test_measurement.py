@@ -1587,16 +1587,17 @@ class MeasurementTests(unittest.TestCase):
         status, rows, error = self.run_scan(
             plan={
                 "https://alpha.example.test": [
-                    {"code": 403, "body_bytes": 2 * 1024 * 1024}
+                    {"code": 403, "body_bytes": 10 * 1024 * 1024}
                 ]
             }
         )
         self.assertEqual(status, 0, error)
-        self.assertEqual(rows[0]["settings"]["request_profile"]["max_body_bytes"], 1048576)
+        self.assertEqual(rows[0]["settings"]["request_profile"]["max_body_bytes"], 10485760)
         ends = self.select(rows, "attempt_end", "target")
         self.assertEqual(len(ends), 1)
         self.assertEqual(ends[0]["verdict"], "WARN")
         self.assertIs(ends[0]["body_limited"], True)
+        self.assertEqual(ends[0]["stop_reason"], "body_limit")
         self.assert_clean()
 
     def test_invalid_body_limits_never_launch_preflight(self):
@@ -1613,12 +1614,11 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assert_clean()
 
-    def test_body_limit_reaches_both_routes_and_repeated_trials_on_active_workers(self):
+    def test_default_body_limit_reaches_both_routes_and_repeated_trials(self):
         targets = ["alpha.example.test", "beta.example.test"]
         release = self.temp / "body-limit-workers-ready"
         response = {"body_bytes": 2 * 1024 * 1024, "release_file": str(release)}
         process = self.spawn(
-            "--max-body-bytes", "10mib",
             "--workers", 2,
             "--trials", 2,
             "--control", "always",
@@ -1666,6 +1666,25 @@ class MeasurementTests(unittest.TestCase):
         self.assertIsNone(preflight["local_error"])
         self.assert_accounting(rows)
         self.assert_clean()
+
+    def test_preflight_parser_independently_bounds_verification_body(self):
+        from check_tor_measure import Engine
+
+        verification = b'{"IsTor":true}'
+        path = self.temp / "body"
+        # Exercise the Python guard independently of the shell's cutoff flag.
+        for size, reason in ((1048575, "verified"), (1048576, "invalid_response")):
+            with self.subTest(size=size):
+                path.write_bytes(verification.ljust(size))
+                result = {
+                    "body_limited": False,
+                    "local_error": None,
+                    "curl_exit": 0,
+                    "http_status": 200,
+                }
+                Engine.verify_preflight(result, self.temp, "complete")
+                self.assertEqual(result["preflight_reason"], reason)
+                self.assertIs(result["tor_verified"], reason == "verified")
 
     def test_redirect_userinfo_is_never_stored(self):
         status, rows, error = self.run_scan(

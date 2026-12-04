@@ -2,7 +2,8 @@
 # Callers provide probe_* globals and BODY/LASTH response paths; the offline
 # suites supply fixtures through the same interface.
 
-DEFAULT_BODY_BYTES=1048576
+MAX_SUPPORTED_BODY_BYTES=10485760
+DEFAULT_BODY_BYTES=$MAX_SUPPORTED_BODY_BYTES
 
 # grep's exit 1 means no match; any other failure makes classification
 # unavailable. Keep this flag in the caller shell rather than in a pipeline or
@@ -72,8 +73,11 @@ classify() {
     # could create a false block or trigger misleading Tor/clearnet retries.
     if (( ${probe_body_limited:-0} )); then
         local limit=${MAX_BODY_BYTES:-$DEFAULT_BODY_BYTES} limit_label
-        limit_label="$limit byte"
-        (( limit == DEFAULT_BODY_BYTES )) && limit_label="1 MiB"
+        case $limit in
+            1048576)  limit_label="1 MiB" ;;
+            10485760) limit_label="10 MiB" ;;
+            *)        limit_label="$limit byte" ;;
+        esac
         verdict=WARN detail="response body reached the $limit_label inspection limit"
         return
     fi

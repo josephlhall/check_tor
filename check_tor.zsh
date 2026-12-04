@@ -36,13 +36,10 @@ TIMEOUT_CLEARNET=20   # control request without Tor
 # underlying verdict from the automated Tor probes.
 CLEARNET_ENABLED=1
 
-# Retain at most 1 MiB of each target response body by default. WAF fingerprints
-# are normally near the start of an error page. Taking only a finite prefix
-# prevents an untrusted or endless response from consuming disk until timeout. A
-# fingerprint beyond the prefix can be missed, so reaching the cap is reported
-# as inconclusive rather than as evidence that the site blocks Tor.
+# Bound the retained body of each target response so even an endless response
+# has finite disk use. A fingerprint beyond the retained prefix can be missed,
+# so a response that reaches the cap is inconclusive.
 MAX_BODY_BYTES=$DEFAULT_BODY_BYTES
-MAX_SUPPORTED_BODY_BYTES=10485760
 PREFLIGHT_BODY_BYTES=1048576
 MAX_REDIRECTS=10
 PREFLIGHT_TIMEOUT=20
@@ -160,7 +157,7 @@ usage() {
     print -r -- "  --proxy HOST:PORT         Tor SOCKS proxy (default: localhost:9050)."
     print -r -- "  --circuits COUNT          Maximum Tor attempts, 1–100 (default: 3)."
     print -r -- "  --max-redirects COUNT     Redirects followed, 0–100 (default: 10); initial request is not counted."
-    print -r -- "  --max-body-bytes SIZE     Target response limit, 1 byte–10 MiB (default: 1 MiB)."
+    print -r -- "  --max-body-bytes SIZE     Target response limit, 1 byte–10 MiB (default: 10 MiB)."
     print -r -- "    Use whole bytes or a case-insensitive KiB/MiB suffix, e.g. 512KiB or 10MiB."
     print -r -- "  --timeout-first SECONDS   First Tor attempt, 1–3600 (default: 180)."
     print -r -- "  --timeout-retry SECONDS   Later Tor attempts, 1–3600 (default: 180)."

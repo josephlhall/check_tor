@@ -187,10 +187,10 @@ different response or do more with the same response.
 `settings.request_profile.max_body_bytes` records the effective per-response
 target cap as an integer byte count. It applies to every Tor and direct
 target probe, including repeated trials and concurrent workers. The default
-is 1,048,576 bytes (1 MiB). `--max-body-bytes 10MiB` selects the maximum of
-10,485,760 bytes. Larger limits can use more temporary disk space per active
-probe and increase download and inspection time. Configured curl request
-timeouts still apply.
+and maximum are 10,485,760 bytes (10 MiB). Use `--max-body-bytes 1MiB` to
+match the previous default of 1,048,576 bytes. Larger limits can use more
+temporary disk space per active probe and increase download and inspection
+time. Configured curl request timeouts still apply.
 At the cap, the attempt reports `body_limited: true` and `stop_reason:
 "body_limit"` for an inconclusive target observation.
 

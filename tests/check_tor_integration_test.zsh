@@ -126,10 +126,12 @@ case $CHECK_TOR_FAKE_SCENARIO in
 esac
 
 print -r -- "HTTP/2 $code" > "$header_file"
-if [[ "$CHECK_TOR_FAKE_SCENARIO" == (oversized_body|large_success) ||
+if [[ "$CHECK_TOR_FAKE_SCENARIO" == oversized_body ]]; then
+    # Simulate a response of unknown length that exceeds the default cap.
+    printf '%*s' 11534336 '' > "$body_file"
+elif [[ "$CHECK_TOR_FAKE_SCENARIO" == large_success ||
       ( "$CHECK_TOR_FAKE_SCENARIO" == large_control && -z "$proxy_user" ) ]]; then
-    # Write well beyond the scanner's cap. Its byte-counting output sink must
-    # stop this synthetic chunked/unknown-size response at the finite limit.
+    # This response fits the new default but exceeds the historical cap.
     printf '%*s' 2097152 '' > "$body_file"
 elif (( code == 403 )); then
     print -r -- "error code: 1020" > "$body_file"
@@ -193,7 +195,7 @@ assert_eq "source stderr" "" "$(< "$source_case/stderr")"
 assert_eq "source preserves caller arguments and trap" \
     "2:caller-argument:second-argument" "$(< "$source_case/caller-trap")"
 assert_eq "source callable boundaries" \
-    "$source_case/targets.txt:jsonl,localhost:9050,3,180,180,20,1,10,1048576:\"quote\\\" slash\\\\ tab\\u0009 line\\u000a\":alpha.example.test,beta.example.test" \
+    "$source_case/targets.txt:jsonl,localhost:9050,3,180,180,20,1,10,10485760:\"quote\\\" slash\\\\ tab\\u0009 line\\u000a\":alpha.example.test,beta.example.test" \
     "$(< "$source_case/function-result")"
 assert_eq "source curl calls" "" "$(< "$source_case/curl.log")"
 assert_eq "source temporary files" 0 "$(find "$source_case/scanner-tmp" -type f | wc -l | tr -d ' ')"
@@ -281,6 +283,7 @@ assert_contains "help documents NO_COLOR" "NO_COLOR" "$(< "$cli_case/help.out")"
 assert_contains "help documents JSONL format" "--format text|jsonl" "$(< "$cli_case/help.out")"
 assert_contains "help documents proxy setting" "--proxy HOST:PORT" "$(< "$cli_case/help.out")"
 assert_contains "help documents preflight timeout" "--timeout-preflight SECONDS" "$(< "$cli_case/help.out")"
+assert_contains "help documents target body default" "1 byte–10 MiB (default: 10 MiB)" "$(< "$cli_case/help.out")"
 assert_contains "help documents no-clearnet setting" "--no-clearnet" "$(< "$cli_case/help.out")"
 assert_eq "help stderr" "" "$(< "$cli_case/help.err")"
 assert_eq "missing argument status" 1 "$missing_status"
@@ -506,7 +509,7 @@ print -r -- "oversized.example.test" > "$oversized_case/targets.txt"
 run_scanner oversized_body "$oversized_case/targets.txt" "$oversized_case"
 assert_eq "oversized response status" 0 "$scanner_status"
 assert_contains "oversized response verdict" "[WARNING]" "$scanner_stdout"
-assert_contains "oversized response detail" "1 MiB inspection limit" "$scanner_stdout"
+assert_contains "oversized response detail" "10 MiB inspection limit" "$scanner_stdout"
 assert_eq "oversized response probe count" 1 "$(< "$oversized_case/curl.state")"
 assert_not_contains "oversized response blocked list" \
     "Likely blocking or challenging Tor" "$scanner_stdout"
@@ -523,16 +526,20 @@ assert_contains "JSONL cutoff has no control" \
     '"clearnet_control":{"enabled":true,"performed":false,"verdict":null}' "$scanner_stdout"
 assert_contains "JSONL cutoff is not Tor-specific" '"tor_specific":null' "$scanner_stdout"
 
-run_scanner large_success "$oversized_case/targets.txt" "$oversized_case" jsonl --max-body-bytes 10MiB
-assert_eq "10 MiB permits a 2 MiB response" 0 "$scanner_status"
+run_scanner large_success "$oversized_case/targets.txt" "$oversized_case" jsonl
+assert_eq "default cap permits a 2 MiB response" 0 "$scanner_status"
 assert_contains "large complete response passes" '"verdict":"PASS"' "$scanner_stdout"
 assert_contains "large complete response is not capped" '"body_limited":false' "$scanner_stdout"
+run_scanner large_success "$oversized_case/targets.txt" "$oversized_case" jsonl --max-body-bytes 1MiB
+assert_contains "historical cap makes large Tor response inconclusive" '"verdict":"WARN"' "$scanner_stdout"
+assert_contains "historical cap detail" "1 MiB inspection limit" "$scanner_stdout"
+assert_contains "historical cap limits large Tor response" '"body_limited":true' "$scanner_stdout"
 run_scanner large_control "$oversized_case/targets.txt" "$oversized_case" jsonl --circuits=1
-assert_contains "default cap makes large direct control inconclusive" \
-    '"clearnet_control":{"enabled":true,"performed":true,"verdict":"WARN"}' "$scanner_stdout"
-run_scanner large_control "$oversized_case/targets.txt" "$oversized_case" jsonl --circuits=1 --max-body-bytes 10MiB
-assert_contains "large direct control passes under override" \
+assert_contains "large direct control passes under default cap" \
     '"clearnet_control":{"enabled":true,"performed":true,"verdict":"PASS"}' "$scanner_stdout"
+run_scanner large_control "$oversized_case/targets.txt" "$oversized_case" jsonl --circuits=1 --max-body-bytes 1MiB
+assert_contains "historical cap makes large direct control inconclusive" \
+    '"clearnet_control":{"enabled":true,"performed":true,"verdict":"WARN"}' "$scanner_stdout"
 run_scanner large_success "$oversized_case/targets.txt" "$oversized_case" jsonl --max-body-bytes=512kib
 assert_eq "512 KiB scan succeeds with cutoff" 0 "$scanner_status"
 assert_contains "512 KiB response is capped" '"body_limited":true' "$scanner_stdout"

@@ -114,7 +114,7 @@ authority.
 | Tor attempt limit | `3` |
 | First/retry/clearnet timeouts | `60` / `30` / `20` seconds |
 | Automated clearnet control | Enabled |
-| HTTP request profile and response cap | Fixed by the scanner commit; current cap 1 MiB |
+| HTTP request profile and response cap | Fixed by the recorded scanner commit (1 MiB cap) |
 | Operating system | macOS 26.6.2 (build 25G83), arm64 |
 | `zsh` | 5.9 (`arm64-apple-darwin25.0`) |
 | `curl` | Apple `/usr/bin/curl` 8.7.1, reporting `x86_64-apple-darwin25.0` |

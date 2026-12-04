@@ -91,7 +91,7 @@ assert_classify "unexpected curl failure" 42 000 WARN
 reset_probe
 probe_exit=23 probe_code=403 probe_body_limited=1
 classify
-assert_contains "body cutoff detail" "1 MiB inspection limit" "$detail"
+assert_contains "body cutoff detail" "10 MiB inspection limit" "$detail"
 blocky "$verdict"
 assert_eq "body cutoff is not blocky" 1 "$?"
 
