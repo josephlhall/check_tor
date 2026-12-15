@@ -1,0 +1,7 @@
+# Offline lab only. These identify the tested environment, not authenticated downloads.
+cffi==2.1.1
+cryptography==51.0.1
+pycparser==3.12
+securesystemslib==1.6.0
+tuf==7.0.1
+urllib3==2.8.0
