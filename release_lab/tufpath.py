@@ -157,8 +157,9 @@ def _metadata_path(data: bytes, role: str, version: int) -> Metadata:
 
 
 def _pub_roles(root: Root) -> dict[str, str]:
-    return {root.keys[keyid].keyval["public"]: role
-            for role, grant in root.roles.items() for keyid in grant.keyids}
+    # Namespaces distinguish an Ed25519 public value from a hex key ID.
+    return {identity: role for role, grant in root.roles.items() for keyid in grant.keyids
+            for identity in (root.keys[keyid].keyval["public"], "id:" + keyid)}
 
 
 def _root_transition(old: Metadata, new: Metadata, history: dict[str, str]) -> None:
@@ -194,17 +195,26 @@ def make_roles(now: int) -> tuple[dict, bytes]:
     return keys, _sign(root, keys["root"])
 
 
+_ROLE_DAYS = {"targets": 90, "snapshot": 90, "timestamp": 14}
+
+
+def planned_deadline(anchor: bytes, now: int) -> int:
+    """Use the same schedule as the fixture signer. Check actual bytes separately."""
+    root = validate_anchor(anchor)
+    return min(int(root.signed.expires.timestamp()), int(_at(now, min(_ROLE_DAYS.values())).timestamp()))
+
+
 def publish(keys: dict, version: int, policy: bytes, now: int) -> dict[str, bytes]:
     """Prepare signed TUF objects in the order the fixture publisher stages them."""
     _require(_positive(version), "invalid metadata version")
     _require(isinstance(policy, bytes) and 0 < len(policy) <= LIMIT, "invalid or oversized policy")
     target = TargetFile.from_data("policy", policy, ["sha256"])
-    targets = _sign(Targets(version=version, expires=_at(now, 90), targets={"policy": target}),
+    targets = _sign(Targets(version=version, expires=_at(now, _ROLE_DAYS["targets"]), targets={"policy": target}),
                     keys["targets"])
-    snapshot = _sign(Snapshot(version=version, expires=_at(now, 90), meta={
+    snapshot = _sign(Snapshot(version=version, expires=_at(now, _ROLE_DAYS["snapshot"]), meta={
         "targets.json": MetaFile.from_data(version, targets, ["sha256"]),
     }), keys["snapshot"])
-    timestamp = _sign(Timestamp(version=version, expires=_at(now, 14),
+    timestamp = _sign(Timestamp(version=version, expires=_at(now, _ROLE_DAYS["timestamp"]),
                                 snapshot_meta=MetaFile.from_data(version, snapshot, ["sha256"])),
                       keys["timestamp"])
     return {
@@ -398,6 +408,14 @@ def fetch(anchor: bytes, objects: dict[str, bytes], now: int, cache: Path, *,
     except (exceptions.RepositoryError, exceptions.DownloadError, OSError, TypeError,
             ValueError, KeyError, OverflowError, RecursionError, UnsupportedAlgorithm) as exc:
         raise TufError(f"TUF verification failed: {exc}") from exc
+
+
+def deadline(cache: Path) -> int:
+    """Earliest role expiry immediately after a successful locked refresh."""
+    versions = floors(cache)
+    root = cache / "root_history" / f"{versions['root'][0]}.root.json"
+    return min(int(_metadata(_read(root if role == "root" else cache / f"{role}.json"),
+                             role).signed.expires.timestamp()) for role in ROLES)
 
 
 def floors(cache: Path) -> dict:

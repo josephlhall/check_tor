@@ -1,5 +1,8 @@
 # Pilot contract, version 1
 
+See [Candidate 02](CANDIDATE-02.md) for the separate v2 authority, kit and
+policy formats. Keep the two versions distinct.
+
 The application authenticates a selected version. It cannot prove that the
 version is the newest, authenticate an arbitrary archive or recall code
 already checked out. Hybrid release signatures do not upgrade Git's SHA-1
