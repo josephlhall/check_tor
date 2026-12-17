@@ -4,6 +4,15 @@ This is a review fixture for maintainers. It signs synthetic source releases, ve
 an exact Git checkout and demonstrates withdrawal and recovery. It cannot install
 or authorize a real release. The scanner has no dependency on this lab.
 
+## Candidate 02
+
+For the two-project rehearsal in [#99](https://github.com/josephlhall/check_tor/issues/99),
+use the same trusted environment described below and run
+`python -B -m release_lab.rehearsal`. This exercises supervised first use, quiet
+renewal, verifier updates, incident handling and delayed recovery. Read the
+[record contract and case map](CANDIDATE-02.md) for expected decisions and limits.
+The original demo remains available for comparison.
+
 ## Reproduce the exercise
 
 Use a trusted local copy of this lab. Running code from an unauthenticated

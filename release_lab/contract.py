@@ -143,6 +143,15 @@ def validate_policy(policy, profile, now, previous=None):
         require(policy["previous"] is None, "initial predecessor")
     else:
         matches(policy["previous"], HEX, "predecessor")
+    validate_releases(policy, profile)
+    if previous is not None:
+        require(policy["revision"] == previous["revision"] + 1
+                and policy["previous"] == digest(encode(previous)), "broken chain")
+        require(policy["approved"] >= previous["approved"], "approval regression")
+        continuity(previous, policy)
+
+
+def validate_releases(policy, profile):
     rows = policy["releases"]
     require(type(rows) is list, "releases")
     denied = policy["denied"]
@@ -160,11 +169,6 @@ def validate_policy(policy, profile, now, previous=None):
         require(row["signer"] in profile["signers"] or row["version"] in denied,
                 "unauthorized signer")
     require(set(denied) <= versions, "unknown denial")
-    if previous is not None:
-        require(policy["revision"] == previous["revision"] + 1
-                and policy["previous"] == digest(encode(previous)), "broken chain")
-        require(policy["approved"] >= previous["approved"], "approval regression")
-        continuity(previous, policy)
 
 
 def continuity(old, new):
@@ -177,11 +181,11 @@ def seal(body, pair):
     return encode({"body": body, "signatures": [k.sign(message).to_dict() for k in pair]})
 
 
-def authenticate(raw, profile, role):
+def verify_pair(raw, profile, role):
     envelope = decode(raw)
     fields(envelope, "body signatures")
     body, signatures = envelope["body"], envelope["signatures"]
-    require(role in ("stop", "recovery") and type(signatures) is list
+    require(type(signatures) is list
             and len(signatures) == 2, "signature count")
     for key, sig in zip(public_keys(profile[role]), signatures):
         fields(sig, "keyid sig")
@@ -191,6 +195,12 @@ def authenticate(raw, profile, role):
             key.verify_signature(Signature.from_dict(dict(sig)), encode(body))
         except Exception as exc:
             raise ValueError("invalid signature") from exc
+    return body
+
+
+def authenticate(raw, profile, role):
+    require(role in ("stop", "recovery"), "signature role")
+    body = verify_pair(raw, profile, role)
     names = "kind project generation profile"
     if role == "recovery":
         names += " incident predecessor replacement policy disputed"
