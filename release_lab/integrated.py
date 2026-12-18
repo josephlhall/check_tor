@@ -1,0 +1,305 @@
+"""Offline, opt-in exercise with measured executable kits and separate processes."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import resource
+import sys
+from tempfile import TemporaryDirectory
+
+from . import contract as c, enrollment, journal, kits, local_peer, local_storage
+from . import native, numbered, observer, publication as p, publisher, records as r, recovery, schedule
+from .git_fixture import LocalGitRelease
+from .rehearsal import V1, V2, WEEK, refused
+from .test_kits import fixture_package
+from .test_schedule import Provider, URLS
+
+RENEW = r.START + WEEK - 3600
+
+
+def identity(profile, anchor):
+    raw = c.encode(profile)
+    return recovery.Reference(raw, anchor, c.digest(raw))
+
+
+class Generation:
+    """Test driver only. The installed clients never receive the authority object."""
+
+    def __init__(self, root, project, generation, plan, now):
+        self.root = root
+        self.folder = root / f"generation-{generation}"
+        self.folder.mkdir()
+        self.plan = plan
+        self.platform = plan["platform"]
+        self.git = LocalGitRelease.prepare(self.folder / "git", project, V1 if generation == 1 else V2,
+                                           Path(os.environ["LAB_SSH_KEYGEN"]))
+        self.owner = r.Authority(project, generation, [self.git.signer], now)
+        local_peer.origins(self.owner)
+        self.profile, self.anchor = self.owner.profile, self.owner.anchor
+        self.reference = identity(self.profile, self.anchor)
+        self.public = self.folder / "public"
+        raw, grant, verified = fixture_package(self.owner, 1, 1, plan)
+        self.initial = c.decode(grant)
+        verifier = self.folder / "measured"
+        kits.install(verified, verifier)
+        local_peer.configure(self.folder, self.profile, self.anchor, self.initial, verifier=verifier)
+        self.stage(1, raw)
+        self.store = local_storage.Storage(self.folder, self.profile)
+        self.peer = observer.Peer("independent")
+        self.child = local_peer.Child(self.folder, self.peer)
+        self.controller = self.folder / "controller"
+        self.controller.mkdir()
+        self.ledger = self.controller / "publication.db"
+        self.witness = p.Continuity.initialize(root / f"witness-{generation}", self.profile)
+        self.oversight = local_peer.service(self.folder)
+        self.provider = Provider()
+        journal.save(self.folder / "config/notifications.json", dict(start=now, checks=URLS))
+        self.pending_check = schedule.Checks({"pending": "https://checks.invalid/pending"}, self.provider)
+        self.requests = 0
+        self.lost = False
+        self.restart()
+
+    def stage(self, revision, raw):
+        file_id = self.owner.kit_id(revision)
+        (self.public / ("kit-" + file_id)).write_bytes(raw)
+        return [dict(platform=self.platform, file_id=file_id)]
+
+    def observe(self, request, now):
+        self.requests += 1
+        reply = self.child(request, now)
+        if self.lost:
+            self.lost = False
+            raise TimeoutError("synthetic receipt lost")
+        return reply
+
+    def restart(self):
+        self.gate = observer.Gate(self.controller / "gate", self.profile, self.peer)
+        mode = p.NumberedPublication(self.store.reader, self.store.writer("routine"), self.witness)
+        self.pub = p.Publisher(self.ledger, self.profile, self.anchor, None, self.owner.publish,
+                               self.gate, self.observe, self.oversight.incidents.read_incidents,
+                               preflight=self.preflight, numbered=mode)
+
+    def preflight(self, policy, now):
+        enrollment.download_package(self.profile, self.anchor, policy, self.platform,
+                                    self.store.reader.download)
+        # Local equivalent of a separately supervised installation check.
+        return self.oversight.installed(policy) >= policy["kit"]["body"]["minimum"]
+
+    def tick(self, now):
+        self.provider.now = now
+        return schedule.run(local_peer.service(self.folder), now, self.provider)[0]
+
+    def pending(self, now):
+        self.provider.now = now
+        signal = schedule.pending(self.pub, now, self.pending_check)
+        c.require(signal.accepted, "pending alarm unavailable")
+        return signal.failed
+
+    def release(self):
+        review = p.Review(self.profile["project"], 1, 0, r.START, V1, self.git.commit)
+        ci = p.CIResult(review.project, self.git.commit, frozenset(self.profile["jobs"]))
+        package = dict(kit=self.initial, locations=[dict(platform=self.platform, file_id=self.owner.kit_id(1))])
+        preview = self.pub.preview_release(review, r.START + r.LIFETIME, **package)
+        self.store.lost.add(numbered.slot(1))
+        first = self.pub.release(p.Approval.confirm(review, preview), ci, self.git, r.START, **package)
+        c.require(self.git.inspect(first["releases"][0]) == "published", "missing publication")
+        return first
+
+    def renew(self, now):
+        review = p.Renewal(self.profile["project"], self.profile["generation"], 1, now)
+        preview = self.pub.preview_renewal(now, now + r.LIFETIME)
+        self.store.delay.add(numbered.slot(2))
+        refused(lambda: self.pub.renew(p.Approval.confirm(review, preview), now), "unconfirmed")
+        c.require(self.pending(now), "lost pending alert")
+
+    def retry(self, now):
+        self.restart()
+        self.lost = True
+        refused(lambda: self.pub.resume(now), "observation failed")
+        c.require(self.pending(now), "lost receipt cleared pending")
+        self.restart()
+        second = self.pub.resume(now)
+        c.require(not self.pending(now) and self.store.uploads[numbered.slot(2)] == 2,
+                  "renewal retry accounting")
+        return second
+
+    def deny(self, second, now):
+        raw, grant, _ = fixture_package(self.owner, 2, 1, self.plan)
+        policy = self.owner.policy(now, second, denied=[V1])
+        policy.update(kit=c.decode(grant), locations=self.stage(2, raw))
+        review = p.Change(self.profile["project"], 1, 2, now, c.digest(c.encode(policy)), policy["expires"])
+        third = self.pub.change(review, policy, now)
+        self.store.finish(numbered.slot(2))
+        for rev in (2, 3):
+            _, batch = self.pub.archived_batch(rev)
+            c.require(all(self.store.reader.get(k) == v for k, v in batch.items()), "archive mismatch")
+        return third
+
+    def stop(self):
+        def verify(raw):
+            c.authenticate(raw, self.profile, "stop")
+            return raw == self.owner.stop
+
+        read = self.oversight.incidents.read_incidents
+        mode = publisher.NumberedStop(self.store.reader.notice, self.store.writer("emergency"),
+                                      lambda: read().dns, peers=read().peers, continuity=self.witness)
+        emergency = publisher.EmergencyStop(self.ledger, self.profile, None, verify, numbered=mode)
+        self.store.delay.add("stop.json")
+        notice = self.owner.stop
+        refused(lambda: emergency.activate(notice), "unconfirmed")
+        (self.public / "dns-0").write_text(r.H(notice))
+        (self.public / "dns-1").write_text("offline")
+        refused(lambda: emergency.activate(notice), "unconfirmed")
+        report = emergency.status(notice)
+        c.require(report.storage == "valid" and not report.confirmed, "partial stop acknowledgment")
+        self.store.finish("stop.json")
+        (self.public / "dns-1").write_text(r.H(notice))
+        emergency.activate(notice)
+        c.require(emergency.status(notice).confirmed and self.store.uploads["stop.json"] == 2,
+                  "stop not confirmed")
+
+    def replace(self, old, now):
+        entry = self.git.sign(self.git.commit)
+        self.git.draft(entry)
+        policy = self.owner.policy(now, entries=old["releases"] + [entry], denied=old["denied"])
+        policy.update(kit=self.initial, locations=[dict(platform=self.platform, file_id=self.owner.kit_id(1))])
+        c.require(self.preflight(policy, now), "replacement preflight")
+        writer = self.store.writer("routine")
+        for name, body in numbered.batch(1, self.owner.publish(policy)).items():
+            writer.put(name, body)
+            c.require(self.store.reader.get(name) == body, "replacement readback")
+        reply = self.observe(self.gate.issue(now), now)
+        self.gate.accept(reply, now, (1, r.H(c.encode(policy)), policy["expires"]))
+        self.pub.seed(policy, now)
+        self.git.publish(entry)
+        self.git.verify(entry, "post")
+        return policy
+
+    def reader(self):
+        from .installed_reader import Authority, InstalledReader, Trust
+
+        profile = self.profile
+        trust = Trust(profile["project"], r.H(self.reference.profile), profile["git_origin"],
+                      profile["metadata_origin"], profile["stop_origin"], profile["kit_origin"])
+        authority = Authority(self.reference.profile, self.anchor, trust)
+        return InstalledReader(self.root / "reader", authority, self.folder, self.platform)
+
+    def checkpoint(self, policy):
+        from .installed_reader import Checkpoint
+
+        grant = policy["kit"]["body"]
+        url = native.kit_url(self.profile["kit_origin"], policy["locations"][0]["file_id"])
+        return Checkpoint(policy["revision"], r.H(c.encode(policy)), policy["expires"],
+                          grant["minimum"], grant["assets"][0]["sha384"], url,
+                          self.plan["inputs"]["checker"].sha384)
+
+    def replay(self, now, first, third):
+        # Hide just the interior timestamp. A fresh reader without a current
+        # checkpoint can be shown R1 although an intact R3 is still available.
+        def hidden(name):
+            return None if name == numbered.slot(2) else self.store.reader.get(name)
+
+        def see(floor):
+            return r.fetch(self.profile, self.anchor, numbered.Numbered(self.profile, hidden, floor),
+                           now, self.folder / f"fresh-{floor}")[0]
+
+        c.require(see(1) == first and see(3) == third, "unexpected replay result")
+        refused(lambda: see(2), "missing or invalid object")
+
+    def alerts(self, due):
+        self.provider.faults.update(renewal="reject", withdrawal="drop")
+        refused(lambda: self.tick(due + 1), "acceptance incomplete")
+        c.require(("withdrawal", True) in self.provider.accepted and
+                  ("withdrawal", True, "Signal") not in self.provider.delivered, "silent drop")
+        for name in ("stop.json", "dns-0", "dns-1"):
+            (self.public / name).unlink()
+        self.provider.faults = dict.fromkeys(URLS, "timeout")
+        refused(lambda: self.tick(due + 2), "acceptance incomplete")
+        self.provider.faults.clear()
+        c.require({"missed", "withdrawal"} <= self.tick(due + 3).alerts, "alert lost on restart")
+
+
+def project_run(root, project, plan):
+    cases = {}
+    old = Generation(root, project, 1, plan, r.START)
+    first = old.release()
+    reader = old.reader()
+    c.require(reader.enroll(old.checkpoint(first), r.START + 10)["revision"] == 1, "enrollment")
+    selected = reader.checkout(V1, old.git.remote, root / "initial", r.START + 30)
+    c.require(selected == first["releases"][0], "checkout mismatch")
+    c.require(not old.tick(r.START + 60).alerts, "initial schedule")
+    cases["I01"] = "confirmed release and supervised checkout"
+
+    old.renew(RENEW)
+    second = old.retry(RENEW + 10)
+    c.require(old.reader().checkout(V1, old.git.remote, root / "repeat", RENEW + 30) == selected,
+              "repeat checkout mismatch")
+    cases["I02"] = "pending until fresh receipt after delayed R2 and lost reply"
+
+    third = old.deny(second, RENEW + 60)
+    old.replay(RENEW + 90, first, third)
+    cases["I03"] = "LIMIT hidden R2 masks R3 without independent floor"
+    c.require(reader.upgrade(RENEW + 120) == 2, "upgrade not selected")
+    denied = root / "denied"
+    refused(lambda: old.reader().checkout(V1, old.git.remote, denied, RENEW + 150), "withdrawn version")
+    c.require(not denied.exists(), "denied checkout escaped")
+    cases["I04"] = "K2 installed and R3 denial retained after late R2"
+
+    due = r.START + 2 * WEEK
+    # Learn the stop while it is visible. Observe the later suppression separately.
+    old.provider.now = due
+    c.require(old.provider.silent(due), "missing silence alarm")
+    c.require("missed" in old.tick(due).alerts, "missed renewal cleared")
+    old.stop()
+    refused(lambda: reader.checkout(V1, old.git.remote, denied, due + 10), "retired generation")
+    old.alerts(due + 20)
+    refused(lambda: old.reader().checkout(V1, old.git.remote, denied, due + 30), "retired generation")
+    cases["I05"] = "withdrawal and missed renewal survive suppression and provider loss"
+
+    when = due + 120
+    new = Generation(root, project, 2, plan, when)
+    replacement = new.replace(third, when)
+    step = recovery.Transition(old.owner.stop, c.encode(third),
+                               old.owner.transition(third, new.owner, replacement),
+                               new.reference, c.encode(replacement))
+    restored = new.reader().recover(old.reference, (step,), new.checkpoint(replacement), when + 15)
+    c.require(restored["generation"] == 2, "replacement not activated")
+    c.require(new.reader().checkout(V2, new.git.remote, root / "recovered", when + 45)
+              == replacement["releases"][-1], "replacement checkout mismatch")
+    refused(lambda: new.reader().checkout(V1, new.git.remote, denied, when + 60), "withdrawn version")
+    cases["I06"] = "supervised G2 permits V2 and preserves V1 denial"
+
+    later = when + WEEK
+    new.renew(later)
+    expiry = later + r.LIFETIME
+    refused(lambda: new.pub.resume(expiry), "validity interval")
+    c.require(new.pub.pending_status(expiry).expired and new.pending(expiry), "expired uncertainty lost")
+    new.witness.mark_restored(new.profile)
+    refused(lambda: new.pub.resume(expiry), "supervised recovery")
+    cases["I07"] = "expired uncertainty and known restore block publication"
+    return dict(project=project, cases=cases, identity=r.H(old.reference.profile),
+                https_requests=sum(g.store.exchange.requests for g in (old, new)),
+                https_body_bytes=sum(g.store.exchange.bytes for g in (old, new)),
+                receipt_requests=old.requests + new.requests,
+                reviews=dict(release=1, renewal=2, material_change=1, replacement=1),
+                handoffs=2, retries=dict(renewal=2, stop=2))
+
+
+def run(plan, *, exercise=project_run):
+    results = []
+    for project in ("quince", "medlar"):
+        with TemporaryDirectory(prefix="integrated-release-") as folder:
+            results.append(exercise(Path(folder), project, plan))
+        c.require(not os.path.lexists(folder), "temporary exercise remains")
+    c.require(results[0]["cases"] == results[1]["cases"]
+              and results[0]["identity"] != results[1]["identity"], "project comparison")
+    factor = 1 if sys.platform == "darwin" else 1024
+    return dict(projects=results, peak_bytes=factor * resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                child_peak_bytes=factor * resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    print(json.dumps(run(kits.read_plan(parser.parse_args().plan)), indent=2))
