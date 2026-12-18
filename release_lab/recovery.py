@@ -57,6 +57,27 @@ def _history(profile, decisions, previous):
     return previous
 
 
+def verify_link(current, step, now, initial=None):
+    """Authenticate the same adjacent generation link on both sides of a handoff."""
+    r.decode(step.stop)
+    r.decode(step.checkpoint)
+    notice = c.authenticate(step.stop, current, "stop")
+    checkpoint = c.authenticate(step.checkpoint, current, "recovery")
+    c.require(checkpoint["incident"] == c.digest(c.encode(notice)), "archive incident mismatch")
+    c.require(checkpoint["predecessor"] == c.digest(step.predecessor), "genuine archive mismatch")
+    previous = _history(current, step.history, initial)
+    archive = historical(current, step.predecessor, previous)
+    replacement = step.replacement.checked(current["project"])
+    c.require(replacement["generation"] == current["generation"] + 1
+              and checkpoint["replacement"] == step.replacement.pin, "nonadjacent replacement")
+    c.require(checkpoint["policy"] == c.digest(step.initial), "replacement initial policy")
+    initial = historical(replacement, step.initial)
+    c.require(initial["revision"] == 1
+              and archive["approved"] <= initial["approved"] <= now, "replacement approval")
+    c.continuity(archive, initial)
+    return checkpoint, replacement, initial
+
+
 def _chain(reader, prior, steps, local, now):
     """Only a signed, adjacent link can authorize inspecting the next profile."""
     current = prior
@@ -64,22 +85,7 @@ def _chain(reader, prior, steps, local, now):
     retired = []
     for index, step in enumerate(steps):
         _with_stop(reader, current, step.stop)
-        r.decode(step.stop)
-        r.decode(step.checkpoint)
-        notice = c.authenticate(step.stop, current, "stop")
-        checkpoint = c.authenticate(step.checkpoint, current, "recovery")
-        c.require(checkpoint["incident"] == c.digest(c.encode(notice)), "archive incident mismatch")
-        c.require(checkpoint["predecessor"] == c.digest(step.predecessor), "genuine archive mismatch")
-        previous = _history(current, step.history, initial)
-        archive = historical(current, step.predecessor, previous)
-        replacement = step.replacement.checked(reader.project)
-        c.require(replacement["generation"] == current["generation"] + 1
-                  and checkpoint["replacement"] == step.replacement.pin, "nonadjacent replacement")
-        c.require(checkpoint["policy"] == c.digest(step.initial), "replacement initial policy")
-        initial = historical(replacement, step.initial)
-        c.require(initial["revision"] == 1
-                  and archive["approved"] <= initial["approved"] <= now, "replacement approval")
-        c.continuity(archive, initial)
+        checkpoint, replacement, initial = verify_link(current, step, now, initial)
         entry = dict(pin=r.scope(current)["profile"], generation=current["generation"],
                      policy=c.digest(step.predecessor))
         if index == 0 and local is not None:
@@ -116,6 +122,18 @@ def _reconstruct(profile, reconstruction, state, now):
     return previous
 
 
+def _require_independent_checker(reader, prior_pin, old, candidate, candidate_anchor, steps,
+                                 independent_checker):
+    suspicion = reader._suspicion(prior_pin)
+    c.require(suspicion is None or independent_checker is True, "independent recovery checker required")
+    if suspicion == "kit":
+        compromised = {entry["key"]["keyval"]["public"] for entry in old["kit"]}
+        final_authority = r._reserved(candidate) + list(
+            tufpath._pub_roles(tufpath.validate_anchor(candidate_anchor).signed))
+        c.require(steps and compromised.isdisjoint(final_authority),
+                  "independent replacement kit authority required")
+
+
 def recover(exchange, prior, steps, final, reply, introduction, peer, transport,
             objects, evidence, clock, *, final_history=(), reconstruction=None,
             independent_checker=False):
@@ -143,14 +161,8 @@ def recover(exchange, prior, steps, final, reply, introduction, peer, transport,
                   "wrong starting authority")
         if state is not None:
             c.require(state["pin"] == prior.pin, "stale recovery state")
-        suspicion = reader._suspicion(prior.pin)
-        c.require(suspicion is None or independent_checker is True, "independent recovery checker required")
-        if suspicion == "kit":
-            compromised = {entry["key"]["keyval"]["public"] for entry in old["kit"]}
-            final_authority = r._reserved(candidate) + list(
-                tufpath._pub_roles(tufpath.validate_anchor(final.anchor).signed))
-            c.require(steps and compromised.isdisjoint(final_authority),
-                      "independent replacement kit authority required")
+        _require_independent_checker(reader, prior.pin, old, candidate, final.anchor, steps,
+                                     independent_checker)
         c.require(steps is not None and len(steps) <= 16, "recovery chain length")
         cache = reader.cache(candidate)
         retired = []

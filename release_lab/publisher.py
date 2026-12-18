@@ -14,10 +14,11 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from hashlib import sha384
 from pathlib import Path
 from typing import Protocol
 
-from . import journal
+from . import incidents, journal
 from .contract import VERSION, digest, encode, validate_policy
 
 TIMESTAMP = "timestamp.json"
@@ -225,20 +226,109 @@ def _record_stop(path: Path, profile: dict, notice: bytes) -> None:
             db.execute("INSERT INTO halt VALUES (1, ?, ?)", expected)
 
 
+@dataclass(frozen=True)
+class NumberedStop:
+    read_stop: Callable[[], incidents.NoticeReply]
+    writer: object
+    read_dns: Callable[[], tuple]
+    continuity: object
+    peers: tuple[str, str] = incidents.PEERS
+
+
+@dataclass(frozen=True)
+class StopStatus:
+    storage: str
+    dns: tuple[str, str]
+    confirmed: bool
+
+
 class EmergencyStop:
     """Activate an authenticated, already signed notice. Retry the same bytes."""
 
     def __init__(self, ledger: Path, profile: dict, store: MemoryStore,
-                 verify_notice: Callable[[bytes], bool]):
+                 verify_notice: Callable[[bytes], bool], *, numbered: NumberedStop | None = None):
         self.path = _stop_ledger(ledger)
         self.profile = json.loads(encode(profile))
         self.store = store
         self.verify_notice = verify_notice
+        self.numbered = numbered
+        if numbered is not None and store is not None:
+            raise PublicationError("numbered stop requires separate scoped I/O")
+
+    def _status(self, notice):
+        def resolver(index):
+            def read():
+                item = dns()[index]
+                return item() if callable(item) else item
+            return read
+
+        def public_stop():
+            nonlocal observed
+            observed = self.numbered.read_stop()
+            return observed
+
+        def dns():
+            nonlocal answers
+            if answers is None:
+                try:
+                    replies = self.numbered.read_dns()
+                    answers = replies if type(replies) is tuple and len(replies) == 2 else (None, None)
+                except (OSError, ValueError):
+                    answers = (None, None)
+            return answers
+
+        observed, answers = None, None
+        expected = sha384(notice).hexdigest()
+        evidence = incidents.Evidence((resolver(0), resolver(1)), public_stop, self.numbered.peers)
+        report = incidents.inspect(self.path.with_name(self.path.name + ".evidence"), self.profile, evidence)
+        storage = report.stop
+        if storage == "valid" and (report.stop_sha384 != expected or observed.raw != notice):
+            storage = "conflict"
+        dns_status = tuple("matches" if actual == expected else "conflict" if actual is not None else status
+                           for status, actual in zip(report.dns, report.dns_sha384))
+        return StopStatus(storage, dns_status, storage == "valid" and report.confirms_stop(expected))
+
+    def status(self, notice):
+        """Check stop visibility separately from the two validating DNS commitments."""
+        if self.numbered is None or self.verify_notice(notice) is not True:
+            raise PublicationError("invalid numbered stop status request")
+        return self._status(notice)
+
+    def _activate_numbered(self, notice):
+        before = self._status(notice)
+        if before.storage in ("invalid", "conflict"):
+            raise PublicationError("conflicting public stop notice")
+        if before.storage != "valid":
+            # Only the independently signed and locally latched bytes can be
+            # sent. Another copy of those bytes may already be in flight.
+            try:
+                self.numbered.writer.put("stop.json", notice)
+            except (OSError, ValueError):
+                pass
+            before = self._status(notice)
+        if before.storage in ("invalid", "conflict"):
+            raise PublicationError("conflicting public stop notice")
+        if before.confirmed:
+            return
+        if before.storage == "valid":
+            raise Indeterminate("stop visible, independent DNS commitments unconfirmed")
+        raise Indeterminate("stop requested locally, public stop unconfirmed")
+
 
     def activate(self, notice: bytes) -> None:
         # The callback must authenticate the notice against the selected profile.
         if self.verify_notice(notice) is not True:
             raise PublicationError("invalid stop notice")
+        if self.numbered is not None:
+            try:
+                self.numbered.continuity.retire(self.profile, sha384(notice).hexdigest())
+            except Indeterminate:
+                _record_stop(self.path, self.profile, notice)
+                self._activate_numbered(notice)
+                raise Indeterminate("public stop confirmed, continuity retirement unavailable") from None
+            _record_stop(self.path, self.profile, notice)
+            self._activate_numbered(notice)
+            return
         _record_stop(self.path, self.profile, notice)
         # A failed or delayed upload still blocks routine publication locally.
         generation = self.profile["generation"]

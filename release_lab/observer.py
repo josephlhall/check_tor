@@ -114,7 +114,6 @@ class Gate:
         return None if row is None else records.decode(row, _EXCHANGE_LIMIT)
 
     def accept(self, reply: Reply, now: int, expected: tuple[int, str, int]) -> dict:
-        c.integer(now)
         # Preserve learned withdrawal before reporting a failed ordinary exchange.
         failure = None
         body = None
@@ -122,7 +121,9 @@ class Gate:
             session, raw, retired, floor = db.execute(
                 "SELECT session, pending, incident, floor FROM gate").fetchone()
             if session == self.session:
-                db.execute("UPDATE gate SET pending=NULL, floor=?", (max(floor, now),))
+                valid_clock = _positive(now) and now < 2**63
+                db.execute("UPDATE gate SET pending=NULL, floor=?",
+                           (max(floor, now) if valid_clock else floor,))
             try:
                 c.require(isinstance(reply, Reply) and reply.peer is self.peer,
                           "receipt lacks the pinned authenticated peer")
@@ -130,6 +131,7 @@ class Gate:
                 if "hold" in body["dns"] or body["stop"] == "valid":
                     db.execute("UPDATE gate SET incident=?", (reply.raw,))
                     raise ValueError("observation reports withdrawal")
+                c.integer(now)
                 c.require(retired is None, "observer withdrawal remains latched")
                 c.require(session == self.session and raw is not None, "no outstanding observation")
                 c.require(now >= floor, "observation controller clock regressed")
@@ -163,6 +165,7 @@ class Evaluation:
     stop_sha384: str | None
     withdrawal: bool
     error: str | None
+    regressed: bool = False
 
     @property
     def decision(self):
@@ -241,8 +244,18 @@ class Observer:
             digests = [first.dns_sha384[i] if first.dns[i] == "hold" else verdict.dns_sha384[i]
                        for i in range(2)]
             stop = first if first.stop == "valid" else verdict
+            status, digest = stop.stop, stop.stop_sha384
+            if verdict.retired or verdict.pending:
+                # Receipts convey the strongest authenticated refusal, even
+                # after suppression. Only direct reads confirm live delivery.
+                retained, holds = incidents.remembered(self.home / "incidents", self.profile)
+                if retained:
+                    status, digest = "valid", retained
+                for index, peer in enumerate(verdict.peers):
+                    if peer in holds and dns[index] != "hold":
+                        dns[index], digests[index] = "hold", holds[peer]
             return Evaluation(self.scope, now, decision, state["deadline"], dns, digests,
-                              stop.stop, stop.stop_sha384, verdict.retired or verdict.pending, error)
+                              status, digest, verdict.retired or verdict.pending, error, regressed)
 
     def respond(self, raw: bytes, now: int, read_objects, read_incidents) -> Reply:
         request = _request(raw, self.scope, self.peer.name)

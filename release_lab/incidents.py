@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from typing import Callable
 
 from . import contract as c
 from . import gitpath, journal
@@ -50,7 +51,8 @@ class NoticeReply:
 @dataclass(frozen=True)
 class Evidence:
     dns: tuple = (None, None)
-    notice: NoticeReply | None = None
+    notice: NoticeReply | Callable[[], NoticeReply | None] | None = None
+    peers: tuple[str, str] = PEERS
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,13 @@ class Observation:
     stop_sha384: str | None
     pending: bool
     retired: bool
+    peers: tuple = PEERS
+
+    def confirms_stop(self, expected_sha384: str) -> bool:
+        """Confirm exact stop visibility and both DNS commitments."""
+        return (self.stop == "valid" and self.stop_sha384 == expected_sha384
+                and self.dns == ["hold", "hold"]
+                and self.dns_sha384 == [expected_sha384, expected_sha384])
 
 
 def _h(raw):
@@ -86,7 +95,8 @@ def notice_reply(profile, raw=None):
 
 
 def normal(profile, *, peers=PEERS):
-    return Evidence(tuple(dns_reply(profile, i, peers=peers) for i in range(2)), notice_reply(profile))
+    return Evidence(tuple(dns_reply(profile, i, peers=peers) for i in range(2)),
+                    notice_reply(profile), peers)
 
 
 def _payload(rdata):
@@ -144,7 +154,7 @@ def _notice(home, pin, profile, reply):
     if (not isinstance(reply, NoticeReply) or reply.url != notice_reply(profile).url
             or reply.authenticated is not True or reply.redirected is not False):
         return "unknown", None, stop.exists()
-    if type(reply.status) is int and reply.status == 404:
+    if type(reply.status) is int and reply.status == 404 and reply.raw is None:
         return "absent", None, stop.exists()
     if type(reply.status) is not int or reply.status != 200:
         return "unknown", None, stop.exists()
@@ -188,7 +198,7 @@ def authorized(home: Path, profile: dict):
         yield
 
 
-def inspect(home: Path, profile: dict, evidence: Evidence | None, *, peers=PEERS):
+def inspect(home: Path, profile: dict, evidence: Evidence | None, *, peers=None):
     """Record both incident channels, including a valid stop on an otherwise failed read.
 
     The caller selects a trusted project directory and serializes project operations.
@@ -198,7 +208,9 @@ def inspect(home: Path, profile: dict, evidence: Evidence | None, *, peers=PEERS
     with _locked(home, pin):
         evidence = evidence if isinstance(evidence, Evidence) else Evidence()
         stop, stop_digest, retired = _notice(home, pin, profile, _read(evidence.notice))
-        c.require(type(peers) is tuple and len(peers) == 2 and all(peers)
+        peers = evidence.peers if peers is None else peers
+        c.require(type(peers) is tuple and len(peers) == 2
+                  and all(type(peer) is str and peer for peer in peers)
                   and peers[0] != peers[1], "two independent DNS peers required")
         replies = evidence.dns
         if type(replies) is not tuple or len(replies) != 2:
@@ -215,7 +227,21 @@ def inspect(home: Path, profile: dict, evidence: Evidence | None, *, peers=PEERS
                 known[peer] = digest
                 journal.save(holds, known)
         allowed = not retired and not known and stop == "absent" and verdicts == ["check", "check"]
-        return Observation(allowed, verdicts, digests, stop, stop_digest, bool(known), retired)
+        return Observation(allowed, verdicts, digests, stop, stop_digest, bool(known), retired, peers)
+
+
+def remembered(home, profile):
+    """Return retained refusal evidence for an observer, never for live delivery."""
+    pin = c.digest(c.encode(profile))
+    with _locked(home, pin):
+        stop = home / f"stop-v2-{pin}"
+        digest = None
+        if stop.exists():
+            raw = bytes.fromhex(c.decode(stop.read_bytes())["notice"])
+            c.authenticate(raw, profile, "stop")
+            digest = _h(raw)
+        holds = home / f"holds-{pin}"
+        return digest, c.decode(holds.read_bytes()) if holds.exists() else {}
 
 
 def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path, guard):

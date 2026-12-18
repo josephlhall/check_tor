@@ -3,13 +3,14 @@
 import base64
 import hashlib
 import io
-import re
 import tarfile
 from copy import deepcopy
 
 from . import contract as c
-from . import tufpath
-from .fixtures import DAY, pair
+from . import native, tufpath
+from .numbered import Numbered
+
+DAY = 86400
 
 START = 1799161200  # 2027-01-05 15:00 UTC
 PLATFORM = "linux-x86_64"
@@ -155,7 +156,7 @@ def policy(profile, raw, now, previous=None):
     for loc, asset in zip(locations, grant["assets"]):
         c.fields(loc, "platform file_id")
         c.require(loc["platform"] == asset["platform"], "platform mismatch")
-        c.matches(loc["file_id"], r"[A-Za-z0-9_-]{1,200}", "file ID")
+        native.kit_url(profile["kit_origin"], loc["file_id"])
     if previous is not None:
         _identity(profile, previous, "policy-v2")
         delta = p["revision"] - previous["revision"]
@@ -177,6 +178,8 @@ def fetch(profile, anchor, objects, now, cache, previous=None):
     """Use a private, locked, generation-specific cache and an already pinned profile."""
     c.integer(now)
     c.require(c.digest(anchor) == profile["anchor"], "anchor pin")
+    if isinstance(objects, Numbered):
+        return objects.fetch(profile, anchor, now, cache, previous)
     raw = tufpath.fetch(anchor, objects, now, cache, reserved=frozenset(_reserved(profile)))
     p = policy(profile, raw, now, previous)
     return p, min(p["expires"], tufpath.deadline(cache))
@@ -206,6 +209,8 @@ class Authority:
     """Synthetic builders. The default SSH identity is inert for record-only tests."""
 
     def __init__(self, project="quince", generation=1, signers=None, now=START):
+        from .fixtures import pair
+
         self.keys, self.anchor = tufpath.make_roles(now)
         self.kits, self.stops, self.recovery = pair(), pair(), pair()
         self._grants = {}

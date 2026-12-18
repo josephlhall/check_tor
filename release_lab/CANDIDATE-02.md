@@ -194,7 +194,10 @@ set and a complete unambiguous response for the requested owner. Report ordered
 check, hold or unknown values, with the advertised digest only on hold. Report
 stop as absent, valid, invalid or unknown with H only for a verified notice.
 Preserve each hold immediately. Disagreement, later normal answers, a renewal
-or the passage of time cannot clear it. A mismatched advertised hash withholds
+or the passage of time cannot clear it. In a refusal receipt the observer retains a previously authenticated stop
+or hold for that peer even after the public evidence disappears. These are
+effective refusal signals, never confirmation of current visibility. Require
+fresh direct results for emergency delivery. A mismatched advertised hash withholds
 delivery confirmation. A valid signed stop still retires the generation, even
 if DNS fails. A false hold can therefore force deliberate retirement and recovery.
 
@@ -274,3 +277,38 @@ The report counts requests, interruptions and retries. It cannot measure
 human time, key prompts, manual transfers or live DNS work. Trusted first use,
 platform packaging, storage settlement, account independence, real unattended
 alerts and recovery effort still need separate qualification.
+
+### Numbered retrieval (#112)
+
+The numbered profile uses the pinned metadata origin ending in
+`/<project>/routine/g<generation>`. All numbers are positive decimal integers
+without padding. Under that origin read `N.timestamp.json`, `N.snapshot.json`,
+`N.targets.json`, `<lowercase SHA-256>.policy` and any `V.root.json` rotations.
+The separately pinned emergency origin ends in `/<project>/emergency/g<generation>`
+and holds `stop.json`. Object names do not enforce immutability.
+
+Start at the maximum of 1, the independent requirement, retained policy and
+cached top-level versions. Require that timestamp and probe consecutively to
+the first direct absence. An outage, malformed record, exhausted budget or
+bad selected batch ends verification. No older approval substitutes. Map
+only the final timestamp to TUF's logical timestamp.json. Verify all its
+dependencies afresh, enforce the same N throughout including the policy,
+then replay those exact bytes against locked local history. Root rotations
+have their own sequence. Intermediate timestamps locate the tip only. They
+may be expired and do not establish any unseen decision. Check incidents
+independently even if discovery fails.
+
+With no rotation, N visible timestamps cost N + 5 logical reads, including
+both negative probes. The synthetic year with 52 weekly and four additional
+changes takes 62 reads from revision one and six on repeat. Default bounds
+are 128 logical reads, 16 MiB total body bytes and 60 seconds for discovery.
+Each adapter bounds its own retries and blocking I/O. A late response fails.
+If exhausted, obtain a supervised current checkpoint and re-enter with a
+higher authenticated floor, retaining all known history. Never skip ahead
+based solely on a storage hint.
+
+A stale negative at an interior slot hides the entire suffix. Even an
+authentic earlier approval may then be accepted until its effective expiry.
+A returning reader that already knows the later version requires it directly.
+A fresh reader needs the independent current checkpoint for that protection.
+A direct 404 cannot prove global freshness or settlement.

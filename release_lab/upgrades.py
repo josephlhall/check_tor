@@ -24,6 +24,7 @@ class Source:
     evidence: object
     package: object = None
     git_origin: str | None = None
+    validate_package: object = None
 
     def metadata(self):
         return self.objects() if callable(self.objects) else self.objects
@@ -443,15 +444,9 @@ class Reader:
 
     @staticmethod
     def _package(profile, anchor, source, policy, platform):
-        from .enrollment import Download, validate_package
+        from .enrollment import download_package
 
-        _asset(r.kit(profile, policy["kit"]), platform)
-        require(callable(source.package), "exact kit package unavailable")
-        location = next(row["file_id"] for row in policy["locations"] if row["platform"] == platform)
-        url = profile["kit_origin"] + "/" + location
-        result = source.package(url)
-        require(isinstance(result, Download) and result.url == url
-                and type(result.status) is int and result.status == 200
-                and result.authenticated is True and result.redirected is False,
-                "exact kit package ID unavailable")
-        return validate_package(profile, anchor, policy["kit"], platform, result.raw)
+        files = download_package(profile, anchor, policy, platform, source.package)
+        if source.validate_package is not None:
+            source.validate_package(files, policy["kit"])
+        return files
