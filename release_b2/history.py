@@ -3,6 +3,7 @@
 Each process supplies its own in-memory v4 authorizations and independently
 provisioned bucket and initialization pins. No account cache or provisioning.
 """
+from contextlib import contextmanager
 from hashlib import sha1
 from http.client import HTTPException, HTTPSConnection
 import json
@@ -26,7 +27,7 @@ def _host(url, pattern):
     return urlsplit(url).netloc
 
 
-def _request(host, path, token, *, data=None, upload=None, download=False):
+def _request(host, path, token, *, data=None, upload=None, download=False, connections=None):
     # One attempt. Automatic retries can leave an ambiguous extra version.
     headers = {"Authorization": token}
     if upload is not None:
@@ -36,7 +37,9 @@ def _request(host, path, token, *, data=None, upload=None, download=False):
     elif data is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(data).encode()
-    conn = HTTPSConnection(host, timeout=5)
+    conn = None if connections is None else connections.pop(host, None)
+    if conn is None:
+        conn = HTTPSConnection(host, timeout=5)
     try:
         conn.request("GET" if data is None else "POST", path, body=data, headers=headers)
         reply = conn.getresponse()
@@ -49,10 +52,14 @@ def _request(host, path, token, *, data=None, upload=None, download=False):
         _check(length is None or length == str(len(body)))
         if download:
             _check(length is not None)
-            return Version(unquote(reply.getheader("X-Bz-File-Name", "")),
-                           reply.getheader("X-Bz-File-Id"), "upload", body)
-        result = json.loads(body)
-        _check(type(result) is dict)
+            result = Version(unquote(reply.getheader("X-Bz-File-Name", "")),
+                             reply.getheader("X-Bz-File-Id"), "upload", body)
+        else:
+            result = json.loads(body)
+            _check(type(result) is dict)
+        # Only retain a fully consumed, persistent response's connection.
+        if connections is not None and reply.isclosed() and not reply.will_close:
+            connections[host] = conn
         return result
     except (HTTPException, OSError):
         raise Unavailable("B2 request interrupted") from None
@@ -61,7 +68,8 @@ def _request(host, path, token, *, data=None, upload=None, download=False):
     except (ValueError, RecursionError):
         raise HistoryError("invalid B2 response") from None
     finally:
-        conn.close()
+        if connections is None or host not in connections:
+            conn.close()
 
 
 def _grant(info, bucket, prefix, capabilities):
@@ -114,6 +122,19 @@ class _Store:
         self.api, self.download_host, self.reader = _grant(
             reader, bucket, root, ["listFiles", "readFiles"])
         self.upload_api, _, self.writer = _grant(writer, bucket, self.prefix, ["writeFiles"])
+        self._reads = None
+
+    @contextmanager
+    def reuse_reads(self):
+        """Scope sequential HTTPS reuse to this reader and one operation."""
+        _check(self._reads is None)
+        self._reads = {}
+        try:
+            yield
+        finally:
+            reads, self._reads = self._reads, None
+            for conn in reads.values():
+                conn.close()
 
     def identify(self, name):
         version = self.download(self.initialization)
@@ -122,7 +143,7 @@ class _Store:
 
     def download(self, file_id):
         version = _request(self.download_host, _API + "download_file_by_id?fileId=" + quote(file_id, safe=""),
-                           self.reader, download=True)
+                           self.reader, download=True, connections=self._reads)
         _check(version.file_id == file_id and version.name.startswith(self.root))
         return version
 
@@ -137,7 +158,8 @@ class _Store:
         if start_file_name is not None:
             _check(start_file_name.startswith(prefix) and start_file_id)
             params.update(startFileName=start_file_name, startFileId=start_file_id)
-        page = _request(self.api, _API + "list_file_versions", self.reader, data=params)
+        page = _request(self.api, _API + "list_file_versions", self.reader, data=params,
+                        connections=self._reads)
         rows = page.get("files")
         _check(type(rows) is list and len(rows) <= count and all(
             type(row) is dict and row.get("bucketId") == self.bucket for row in rows))

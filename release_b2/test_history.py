@@ -29,6 +29,11 @@ def grant(role):
 
 
 class Reply:
+    will_close = False
+
+    def isclosed(self):
+        return True
+
     def __init__(self, data, status=200, **headers):
         self.status = status
         self.body = data if isinstance(data, bytes) else json.dumps(data).encode()
@@ -90,6 +95,49 @@ class NativeHistory(unittest.TestCase):
             if self.drop:
                 raise TimeoutError
             self.reply = Reply(dict(v.listed(), bucketId=BUCKET, contentSha1=sha1(body).hexdigest()))
+
+    def test_reuse_preserves_fresh_reads_and_isolates_writers_and_roles(self):
+        routine, emergency = self.open(), self.open("emergency")
+        factory = history.HTTPSConnection
+        with routine.store.reuse_reads(), emergency.store.reuse_reads():
+            routine.quiet()
+            routine.quiet()
+            self.assertEqual(len(self.calls), 4)
+            self.assertEqual(factory.call_count, 2)
+            emergency.quiet()
+            self.assertEqual(factory.call_count, 4)
+            emergency.emergency("intent", b"withdraw")
+            self.assertEqual(factory.call_count, 6)  # Ticket and upload each use a new socket.
+            with self.assertRaises(private.EmergencyPresent):
+                routine.quiet()
+            self.assertEqual(factory.call_count, 6)
+        self.assertEqual(factory.return_value.close.call_count, 6)
+
+    def test_failed_read_is_discarded_without_retry(self):
+        archive = self.open()
+        factory = history.HTTPSConnection
+        with archive.store.reuse_reads():
+            archive.quiet()
+            with patch.object(factory.return_value, "getresponse", side_effect=TimeoutError):
+                with self.assertRaises(private.Unavailable):
+                    archive.quiet()
+            self.assertEqual(len(self.calls), 3)
+            factory.return_value.close.assert_called_once()
+            archive.quiet()
+            self.assertEqual(factory.call_count, 3)
+        self.assertEqual(factory.return_value.close.call_count, 3)
+
+    def test_server_close_and_interrupted_scope_release_connections(self):
+        archive = self.open()
+        factory = history.HTTPSConnection
+        with self.assertRaises(InterruptedError):
+            with archive.store.reuse_reads():
+                with patch.object(Reply, "will_close", True):
+                    archive.quiet()
+                archive.quiet()
+                raise InterruptedError
+        self.assertEqual(factory.call_count, 4)
+        self.assertEqual(factory.return_value.close.call_count, 4)
 
     def test_release_renewal_and_off_host_stop_on_direct_resume(self):
         s = self.scenario
