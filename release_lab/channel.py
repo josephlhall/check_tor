@@ -12,13 +12,13 @@ from urllib.parse import urlsplit
 from . import contract as c, observer, wire
 
 
-def https(request, *, timeout, max_bytes):
+def https(request, *, timeout, max_bytes, connection=HTTPSConnection):
     """No proxy, cookie jar, redirects or retries. The service also has a wall timer."""
     url = urlsplit(request.url)
     c.require(url.scheme == "https" and url.hostname == url.netloc and not url.fragment,
               "direct HTTPS destination required")
     deadline = monotonic() + timeout
-    conn = HTTPSConnection(url.hostname, timeout=timeout)
+    conn = connection(url.hostname, timeout=timeout)
     try:
         path = url.path + ("?" + url.query if url.query else "")
         conn.request(request.method, path, body=request.body, headers=dict(request.headers))
