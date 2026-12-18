@@ -39,7 +39,8 @@ def configure(folder, profile, anchor, grant, *, floor=1, verifier=None):
     else:
         from shutil import copytree
         copytree(verifier, config / "verifier")
-    journal.save(config / "installed.json", dict(grant=grant, measurement=watch.measurement(verifier)))
+    journal.save(config / "installed.json", dict(
+        grant=grant, measurement=watch.measurement(verifier), application=watch.service_measurement()))
     service(folder).initialize()
 
 

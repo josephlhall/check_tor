@@ -47,6 +47,10 @@ class Process(unittest.TestCase):
         ssh = channel.SSH(self.peer, self.gate.scope, "peer.invalid", "observer", Path("/key"), Path("/pins"))
         self.assertEqual(ssh.command()[-2:], ["peer.invalid", "observe-v1"])
         self.assertIn("-oStrictHostKeyChecking=yes", ssh.command())
+        from dataclasses import replace
+        self.assertEqual(replace(ssh, host="2001:db8::1").command()[-2], "2001:db8::1")
+        with self.assertRaises(ValueError):
+            replace(ssh, host="2001:db8::1%eth0").command()
         for source, error in (("import time; time.sleep(5)", TimeoutError),
                               ("print('x'*8193)", ValueError)):
             with self.assertRaises(error):
@@ -88,6 +92,26 @@ class Process(unittest.TestCase):
         self.assertIsNone(result.policy)
         self.assertTrue(result.withdrawal)
         self.assertEqual(result.stop_sha384, r.H(self.a.stop))
+
+    def test_new_gate_learns_withheld_stop_and_reversed_hold_after_restart(self):
+        digest = r.H(self.a.stop)
+        (self.public / "stop.json").write_bytes(self.a.stop)
+        (self.public / "dns-1").write_text(digest)
+        local_peer.service(self.home).scheduled(r.START, lambda result: result)
+        (self.public / "stop.json").unlink()
+        (self.public / "dns-1").unlink()
+        reply = self.call(self.gate.issue(r.START), r.START)
+        with self.assertRaisesRegex(ValueError, "withdrawal"):
+            self.gate.accept(reply, r.START, self.want)
+        self.assertEqual(self.gate.incident()["stop_sha384"], digest)
+        self.assertEqual(self.gate.incident()["dns_sha384"], [None, digest])
+
+    def test_changed_application_cannot_confirm_measured_kit(self):
+        from unittest.mock import patch
+        with patch("release_lab.watch.service_measurement", return_value="different"):
+            actual = local_peer.service(self.home).scheduled(r.START, lambda result: result)
+        self.assertIsNone(actual.policy)
+        self.assertEqual(actual.error, "observer application changed")
 
     def test_rollback_overlap_and_incompatible_installation(self):
         service = local_peer.service(self.home)

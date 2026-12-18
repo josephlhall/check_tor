@@ -165,6 +165,7 @@ class Evaluation:
     stop_sha384: str | None
     withdrawal: bool
     error: str | None
+    regressed: bool = False
 
     @property
     def decision(self):
@@ -243,8 +244,18 @@ class Observer:
             digests = [first.dns_sha384[i] if first.dns[i] == "hold" else verdict.dns_sha384[i]
                        for i in range(2)]
             stop = first if first.stop == "valid" else verdict
+            status, digest = stop.stop, stop.stop_sha384
+            if verdict.retired or verdict.pending:
+                # Receipts convey the strongest authenticated refusal, even
+                # after suppression. Only direct reads confirm live delivery.
+                retained, holds = incidents.remembered(self.home / "incidents", self.profile)
+                if retained:
+                    status, digest = "valid", retained
+                for index, peer in enumerate(verdict.peers):
+                    if peer in holds and dns[index] != "hold":
+                        dns[index], digests[index] = "hold", holds[peer]
             return Evaluation(self.scope, now, decision, state["deadline"], dns, digests,
-                              stop.stop, stop.stop_sha384, verdict.retired or verdict.pending, error)
+                              status, digest, verdict.retired or verdict.pending, error, regressed)
 
     def respond(self, raw: bytes, now: int, read_objects, read_incidents) -> Reply:
         request = _request(raw, self.scope, self.peer.name)

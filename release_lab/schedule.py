@@ -40,9 +40,13 @@ def report(monitor, result, checks):
     monitor.sample(result)
     status = monitor.status(result.now)
     flags = status.alerts
-    signals = [checks.signal("withdrawal", "withdrawal" in flags)]
+    signals = []
+    if "withdrawal" in flags:
+        signals.append(checks.signal("withdrawal", True))
+    elif result.stop == "absent" and result.dns == ["check", "check"]:
+        signals.append(checks.signal("withdrawal", False))
     # A completed but inconclusive evaluation is evidence of life only.
-    signals.append(checks.signal("observation", "clock-regressed" in flags))
+    signals.append(checks.signal("observation", result.regressed or "clock-regressed" in flags))
     problems = {"missed", "clock-regressed", "unverified", "urgent", "expired"}
     opening, cutoff = observer._weekly_window(result.now)
     if result.now < opening:
@@ -66,11 +70,11 @@ def pending(publisher, now, checks):
 
 
 def run(service, now, exchange=channel.https):
-    settings = records.decode((service.config / "notifications.json").read_bytes())
-    c.fields(settings, "start checks")
-    checks = Checks(settings["checks"], exchange)
-
     def send(result):
+        # Even missing delivery configuration must not mask a new stop.
+        settings = records.decode((service.config / "notifications.json").read_bytes())
+        c.fields(settings, "start checks")
+        checks = Checks(settings["checks"], exchange)
         monitor = observer.Monitor(service.home / "schedule.db", service.profile, settings["start"])
         return report(monitor, result, checks)
 

@@ -194,7 +194,10 @@ set and a complete unambiguous response for the requested owner. Report ordered
 check, hold or unknown values, with the advertised digest only on hold. Report
 stop as absent, valid, invalid or unknown with H only for a verified notice.
 Preserve each hold immediately. Disagreement, later normal answers, a renewal
-or the passage of time cannot clear it. A mismatched advertised hash withholds
+or the passage of time cannot clear it. In a refusal receipt the observer retains a previously authenticated stop
+or hold for that peer even after the public evidence disappears. These are
+effective refusal signals, never confirmation of current visibility. Require
+fresh direct results for emergency delivery. A mismatched advertised hash withholds
 delivery confirmation. A valid signed stop still retires the generation, even
 if DNS fails. A false hold can therefore force deliberate retirement and recovery.
 

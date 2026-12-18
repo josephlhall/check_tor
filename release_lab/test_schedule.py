@@ -85,6 +85,25 @@ class Schedule(unittest.TestCase):
         self.assertIn("clock-regressed", self.tick(due))
         self.assertIn("expired", self.tick(self.policy["expires"]))
 
+    def test_notification_outage_cannot_suppress_stop(self):
+        settings = self.home / "config/notifications.json"
+        good = settings.read_bytes()
+        settings.unlink()
+        (self.public / "stop.json").write_bytes(self.a.stop)
+        with self.assertRaises(FileNotFoundError):
+            self.tick(r.START)
+        settings.write_bytes(good)
+        (self.public / "stop.json").unlink()
+        self.assertIn("withdrawal", self.tick(r.START + 5))
+
+    def test_requested_observation_shares_clock_floor_with_schedule(self):
+        from .observer import Gate
+        service = local_peer.service(self.home)
+        raw = Gate(self.home / "gate", self.a.profile, service.peer).issue(r.START + 60)
+        service.observe(raw, r.START + 60)
+        self.tick(r.START)
+        self.assertTrue(self.provider.pulses["observation"][1])
+
     def test_late_approval_and_separate_pending(self):
         due = at(1, 12, 10)
         self.tick(r.START)

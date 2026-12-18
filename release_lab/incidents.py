@@ -64,6 +64,7 @@ class Observation:
     stop_sha384: str | None
     pending: bool
     retired: bool
+    peers: tuple = PEERS
 
     def confirms_stop(self, expected_sha384: str) -> bool:
         """Confirm exact stop visibility and both DNS commitments."""
@@ -226,7 +227,21 @@ def inspect(home: Path, profile: dict, evidence: Evidence | None, *, peers=None)
                 known[peer] = digest
                 journal.save(holds, known)
         allowed = not retired and not known and stop == "absent" and verdicts == ["check", "check"]
-        return Observation(allowed, verdicts, digests, stop, stop_digest, bool(known), retired)
+        return Observation(allowed, verdicts, digests, stop, stop_digest, bool(known), retired, peers)
+
+
+def remembered(home, profile):
+    """Return retained refusal evidence for an observer, never for live delivery."""
+    pin = c.digest(c.encode(profile))
+    with _locked(home, pin):
+        stop = home / f"stop-v2-{pin}"
+        digest = None
+        if stop.exists():
+            raw = bytes.fromhex(c.decode(stop.read_bytes())["notice"])
+            c.authenticate(raw, profile, "stop")
+            digest = _h(raw)
+        holds = home / f"holds-{pin}"
+        return digest, c.decode(holds.read_bytes()) if holds.exists() else {}
 
 
 def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path, guard):

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from http.client import HTTPSConnection, HTTPException
+from ipaddress import IPv6Address
 import os
 from pathlib import Path
 import selectors
@@ -93,7 +94,11 @@ class SSH:
     known_hosts: Path
 
     def command(self):
-        c.matches(self.host, r"[a-z0-9][a-z0-9.-]{0,252}", "observer host")
+        if ":" in self.host:
+            c.require("%" not in self.host and str(IPv6Address(self.host)) == self.host,
+                      "canonical observer IPv6 address")
+        else:
+            c.matches(self.host, r"[a-z0-9][a-z0-9.-]{0,252}", "observer host")
         c.matches(self.account, r"[a-z][a-z0-9_-]{0,31}", "observer account")
         for path in (self.identity, self.known_hosts):
             c.matches(str(path), r"/[a-zA-Z0-9_./-]+", "absolute SSH input")

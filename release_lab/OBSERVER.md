@@ -25,10 +25,12 @@ The independent operator supplies the following read-only inputs under
   introduced profile), peer, resolvers (two distinct validating HTTPS endpoints)
   and floor (independently established minimum revision).
 * `profile.json` and `root.json` are the introduced bytes. `installed.json`
-  contains the authenticated grant and measurement of the installed
+  contains the authenticated grant, application digest and measurement of the installed
   `verifier/` directory. Commission only after independently verifying and
   installing the kit. Measure all relative paths and SHA-384 file digests
-  using watch.measurement. A change requires another supervised measurement.
+  using watch.measurement. Independently verify and pin the deployed
+  Python module sources using watch.service_measurement for the application
+  field. This self-check detects drift and assumes trustworthy execution. A change requires another supervised measurement.
   This checks the installation against local pins. The interpreter, service
   code, operator and host remain trusted.
 

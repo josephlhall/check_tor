@@ -26,6 +26,14 @@ def measurement(directory):
     return records.H(c.encode(files))
 
 
+def service_measurement():
+    """Measure the actual protected application, separately from the candidate kit."""
+    package = Path(__file__).resolve().parent
+    files = {path.name: records.H(path.read_bytes()) for path in package.glob("*.py")}
+    c.require("watch.py" in files and "observer.py" in files, "missing observer application")
+    return records.H(c.encode(files))
+
+
 class Service:
     """One pre-enrolled project. Call initialize only from supervised setup."""
 
@@ -46,7 +54,8 @@ class Service:
 
     def installed(self, policy):
         local = records.decode((self.config / "installed.json").read_bytes())
-        c.fields(local, "grant measurement")
+        c.fields(local, "grant measurement application")
+        c.require(local["application"] == service_measurement(), "observer application changed")
         grant = records.kit(self.profile, local["grant"])
         c.require(measurement(self.config / "verifier") == local["measurement"],
                   "observer installation changed")
