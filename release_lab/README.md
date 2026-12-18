@@ -6,6 +6,10 @@ or authorize a real release. The scanner has no dependency on this lab.
 
 ## Candidate 02
 
+For the integrated numbered-publication exercise, use the
+[installed two-project rehearsal](INTEGRATED.md). It requires independently
+measured kit inputs. The baseline below remains available separately.
+
 For the two-project rehearsal in [#99](https://github.com/josephlhall/check_tor/issues/99),
 use the same trusted environment described below and run
 `python -B -m release_lab.rehearsal`. This exercises supervised first use, quiet
