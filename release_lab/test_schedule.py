@@ -19,6 +19,7 @@ class Provider:
         self.pulses = {}
         self.accepted = []
         self.delivered = []
+        self.queue = []
 
     def __call__(self, request, *, timeout, max_bytes):
         assert request.body == b"" and request.method == "POST" and not request.headers
@@ -26,6 +27,9 @@ class Provider:
         event = request.url.split("/")[3]
         failed = request.url.endswith("/fail")
         fault = self.faults.get(event)
+        if fault == "delay":
+            self.queue.append(request)
+            raise TimeoutError
         if fault == "timeout":
             raise TimeoutError(request.url)
         if fault == "reject":
@@ -123,6 +127,19 @@ class Schedule(unittest.TestCase):
         publisher.pending_status.side_effect = OSError()
         self.assertTrue(schedule.pending(publisher, due + 1, checks).failed)
         publisher.resume.assert_not_called()
+
+    def test_delayed_success_can_only_change_provider_view(self):
+        self.provider.faults["renewal"] = "delay"
+        with self.assertRaises(ValueError):
+            self.tick(r.START)
+        self.provider.faults.clear()
+        due = at(1, 12, 10)
+        self.assertIn("missed", self.tick(due))
+        self.assertTrue(self.provider.pulses["renewal"][1])
+        self.provider(self.provider.queue.pop(), timeout=4, max_bytes=256)
+        self.assertFalse(self.provider.pulses["renewal"][1])
+        self.assertIn("missed", self.tick(due + 300))
+        self.assertTrue(self.provider.pulses["renewal"][1])
 
     def test_early_deadline_and_delayed_prior_sample(self):
         monitor = observer.Monitor(self.home / "monitor", self.a.profile, r.START)

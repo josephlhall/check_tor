@@ -46,10 +46,13 @@ class Service:
         self.profile = records.profile((config / "profile.json").read_bytes(),
                                        pins["profile"], pins["project"], self.anchor)
         self.scope = records.scope(self.profile)
-        reader = native.AnonymousReader(self.profile, exchange)
-        self.source = numbered.Numbered(self.profile, reader.get, pins["floor"])
+        # Leave room for both incident rounds and the scheduled notifications
+        # inside the enclosing service timeout, even on a slow final probe.
+        reader = native.AnonymousReader(self.profile, exchange, timeout=5)
+        self.source = numbered.Numbered(self.profile, reader.get, pins["floor"],
+                                        limits=numbered.Limits(seconds=45))
         self.incidents = evidence.Reader(self.profile, tuple(pins["resolvers"]),
-                                         reader.notice, exchange=exchange)
+                                         reader.notice, exchange=exchange, timeout=4)
         self.checkpoint = home / "continuity.json"
 
     def installed(self, policy):

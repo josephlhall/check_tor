@@ -81,3 +81,11 @@ journal remains authoritative. Even a successful response proves only provider
 acceptance. The provider may silently drop a notification or lose both routes
 in one outage. Rehearse actual schedules, independent silence alarms, delayed
 delivery, device alerts and human acknowledgment before relying on the service.
+
+The scheduled service reserves 45 seconds for numbered discovery plus a
+possible final five-second read. Two incident rounds budget 26 seconds and
+three signals budget 12. These are decision cutoffs and socket timeouts.
+DNS, TLS or header handling can exceed an individual timeout. Enforce a
+separate process wall timer on both the service and controller notification
+job. If interrupted during a state write, use the recovery procedure above.
+A stopped observer cannot report a new withdrawal until it resumes.
