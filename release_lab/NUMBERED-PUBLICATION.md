@@ -1,0 +1,51 @@
+# Offline numbered publication
+
+A routine operator reviews one policy decision. The publisher validates its
+signed batch and stores the exact policy, storage names and bytes in the
+publisher ledger before contacting hosting or storage. A release reservation
+also keeps the reviewed commit and reported successful CI jobs. The publisher
+uploads dependencies before the numbered timestamp. It requires exact bytes
+from anonymous readback and a fresh challenge receipt from the independent
+observer before it promotes or confirms a release.
+
+The numbered path can retry a missing object at the same name with the exact
+reserved bytes. A copy of that write may still arrive later. Anonymous readback
+establishes what was available for verification, while provider settlement
+requires separate affirmative evidence. Shared-name publication still uses its
+existing settlement checks. An expired reservation blocks live publication.
+Independent historical reconciliation requires the exact archive, matching
+public objects and affirmative settlement. Historical reconciliation never
+reinstates an expired approval.
+
+## Restart and restoration
+
+On supervised first use of a generation, initialize its continuity checkpoint
+once. The lab models independent custody with a separate SQLite file. Keep it
+outside the publisher's restore domain. Maintain a separate copy of the exact
+archives and the authority used to authenticate them. The witness records the
+latest reservation fingerprint, confirmation or historical status, clock floor
+and emergency retirement.
+
+On ordinary restart, reopen an unchanged publisher ledger and its existing
+checkpoint. After known loss, backup restoration or suspicion, latch that fact
+with `Continuity.mark_restored`. A missing or mismatched checkpoint blocks
+routine publication. A crash between two durable commits can also leave a
+mismatch. Use supervised recovery in each case. Rolling back both independent
+stores together can conceal their divergence from public history.
+
+## Withdrawal and hosting
+
+The emergency operation records the independently signed notice fingerprint in
+the continuity checkpoint and latches the exact envelope in a separate local
+stop ledger before upload. The emergency operator can retry only the same
+envelope. Public notice visibility and each validating DNS commitment result
+are recorded separately. Activation acknowledgment requires the exact notice
+and both matching commitments. Routine publication remains stopped during an
+outage and after restoration within the publisher restore domain.
+
+The synthetic hosting adapter checks the exact hybrid-signed local and hosted
+Git tag and commit, and compares the stored release identity and phase. A
+published release after a lost response is examined against the archived
+promotion intent and a fresh observer receipt. This models the reconciliation
+contract for an eventual hosting adapter. The lab creates only disposable Git
+objects and synthetic release metadata.

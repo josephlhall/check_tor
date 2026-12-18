@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import contract as c, incidents, journal, records
+from . import contract as c, incidents, journal, numbered as numbered_records, records
 from .publisher import (
     TIMESTAMP, CIResult, EmergencyStop, Indeterminate, MemoryStore, PublicationError,
     Renewal, Review, _serialized, _stop_signal, reviewed_tag,
 )
 
 __all__ = [
-    "Approval", "CIResult", "Change", "EmergencyStop", "HistoricalEvidence", "Indeterminate",
-    "MemoryStore", "PublicationError", "Publisher", "Renewal", "Review",
-    "StalledReservation", "TIMESTAMP",
+    "Approval", "CIResult", "Change", "Continuity", "EmergencyStop", "HistoricalEvidence",
+    "Indeterminate", "MemoryStore", "NumberedPublication", "PendingStatus", "PublicationError",
+    "Publisher", "Renewal", "Review", "StalledReservation", "TIMESTAMP",
 ]
 
 _CHANGES = ("releases", "denied", "kit", "locations")
@@ -63,19 +64,116 @@ class HistoricalEvidence:
     outstanding: tuple[str, ...] | None
 
 
+class Continuity:
+    """Monotonic checkpoint held independently from the publisher and its backups.
+
+    Commission only once under independently established fresh generation
+    authority. A mismatch after interruption or restoration blocks routine
+    work. The caller must use supervised recovery to resolve it.
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    @classmethod
+    def initialize(cls, path: Path, profile: dict):
+        witness = cls(path)
+        try:
+            witness.path.touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            raise PublicationError("publication continuity is already initialized") from None
+        with _serialized(witness.path) as db:
+            db.execute("CREATE TABLE witness (id INT PRIMARY KEY CHECK (id=1), scope BLOB NOT NULL, "
+                       "fingerprint TEXT, time INT NOT NULL, stopped INT NOT NULL, stop_digest TEXT)")
+            db.execute("INSERT INTO witness VALUES (1, ?, NULL, 0, 0, NULL)",
+                       (c.encode(records.scope(profile)),))
+        return witness
+
+    def _access(self, scope, *, expected=None, compare=False, update=None, time=None, stop=0,
+                stop_digest=None, report=False):
+        if not self.path.is_file() or self.path.is_symlink():
+            raise Indeterminate("publication continuity unavailable; supervised recovery required")
+        try:
+            with _serialized(self.path) as db:
+                saved = db.execute("SELECT scope, fingerprint, time, stopped, stop_digest "
+                                   "FROM witness WHERE id=1").fetchone()
+                if saved is None or saved[0] != c.encode(scope):
+                    raise Indeterminate("publication continuity identity mismatch")
+                if stop:
+                    if stop_digest is not None and saved[4] not in (None, stop_digest):
+                        raise PublicationError("conflicting independently retained stop bytes")
+                    db.execute("UPDATE witness SET stopped=MAX(stopped, ?), "
+                               "stop_digest=COALESCE(stop_digest, ?) WHERE id=1", (stop, stop_digest))
+                    return
+                if saved[3] == 1:
+                    raise Indeterminate("publication continuity stopped; supervised recovery required")
+                if saved[3] == 2 and not report:
+                    raise PublicationError("generation stopped")
+                if compare and saved[1] != expected:
+                    raise Indeterminate("publication continuity mismatch; supervised recovery required")
+                if time is not None:
+                    if time < saved[2]:
+                        raise PublicationError("publisher clock regressed")
+                    if time > saved[2]:
+                        db.execute("UPDATE witness SET time=? WHERE id=1", (time,))
+                if update is not None:
+                    db.execute("UPDATE witness SET fingerprint=? WHERE id=1", (update,))
+        except (sqlite3.Error, OSError):
+            raise Indeterminate("publication continuity unavailable; supervised recovery required") from None
+
+    def check(self, scope, fingerprint, *, report=False):
+        self._access(scope, expected=fingerprint, compare=True, report=report)
+
+    def advance(self, scope, before, after):
+        self._access(scope, expected=before, compare=True, update=after)
+
+    def advance_time(self, scope, now):
+        self._access(scope, time=now)
+
+    def mark_restored(self, profile):
+        """Latch known loss, restoration or suspicion before any routine retry."""
+        self._access(records.scope(profile), stop=1)
+
+    def retire(self, profile, expected_sha384):
+        """Retain the signed notice fingerprint outside the publisher's rollback domain."""
+        c.matches(expected_sha384, records.SHA384, "stop fingerprint")
+        self._access(records.scope(profile), stop=2, stop_digest=expected_sha384)
+
+
+@dataclass(frozen=True)
+class NumberedPublication:
+    reader: object
+    writer: object
+    continuity: Continuity
+
+
+@dataclass(frozen=True)
+class PendingStatus:
+    revision: int
+    deadline: int
+    expired: bool
+    policy_digest: str
+
+
 class Publisher:
     """Preserve reservations through publication and reconcile expiry as history."""
 
     def __init__(self, path: Path, profile: dict, anchor: bytes, store: MemoryStore,
-                 sign_policy, gate, observe, evidence, *, clock=None, preflight=None):
+                 sign_policy, gate, observe, evidence, *, clock=None, preflight=None,
+                 numbered: NumberedPublication | None = None):
         self.path, self.anchor, self.store = path, anchor, store
         self.sign_policy, self.gate, self.observe = sign_policy, gate, observe
         self.evidence, self.clock, self.preflight = evidence, clock, preflight
         self.profile = records.profile(c.encode(profile), records.scope(profile)["profile"],
                                        profile["project"], anchor)
         self.scope = records.scope(self.profile)
+        self.numbered = numbered
+        if numbered is not None and (self.path.resolve() == numbered.continuity.path.resolve()
+                                     or store is not None):
+            raise PublicationError("numbered publication requires a separate continuity store and scoped I/O")
         self.write_log = path.with_name(path.name + ".writes")
         self.intent_log = path.with_name(path.name + ".release-intent")
+        self.promotion_log = path.with_name(path.name + ".promotion-intent")
         self.time_log = path.with_name(path.name + ".time")
         self.diagnostic = path.with_name(path.name + ".diagnostic")
         with _serialized(path) as db:
@@ -90,6 +188,29 @@ class Publisher:
                        "review BLOB NOT NULL, observation BLOB)")
             db.execute("CREATE TABLE IF NOT EXISTS batch (revision INT, name TEXT, contents BLOB, "
                        "PRIMARY KEY (revision, name))")
+            self._check_continuity(db, report=True)
+
+    def _fingerprint(self, db):
+        row = db.execute("SELECT revision, policy, release, deadline, status, review, observation "
+                         "FROM decisions ORDER BY revision DESC LIMIT 1").fetchone()
+        if row is None:
+            return None
+        revision, raw, entry, deadline, status, review, receipt = row
+        measurements = {name: c.digest(body) for name, body in self._batch(db, revision).items()}
+        return c.digest(c.encode(dict(
+            revision=revision, policy=c.digest(raw), entry=None if entry is None else c.digest(entry),
+            deadline=deadline, status=status, review=c.digest(review), measurements=measurements,
+            receipt=None if receipt is None else c.digest(receipt))))
+
+    def _check_continuity(self, db, *, report=False):
+        if self.numbered is not None:
+            self.numbered.continuity.check(self.scope, self._fingerprint(db), report=report)
+
+    def _advance_continuity(self, db, before):
+        if self.numbered is not None:
+            # A process failure between the two database commits requires
+            # supervised recovery. It must never permit slot reuse.
+            self.numbered.continuity.advance(self.scope, before, self._fingerprint(db))
 
     def _sample(self, supplied):
         now = supplied if self.clock is None else self.clock()
@@ -97,6 +218,9 @@ class Publisher:
         return now
 
     def _remember_time(self, now):
+        if self.numbered is not None:
+            self.numbered.continuity.advance_time(self.scope, now)
+            return now
         if self.time_log.exists():
             saved = c.decode(self.time_log.read_bytes())
             if saved["scope"] != self.scope or type(saved["time"]) is not int:
@@ -128,6 +252,8 @@ class Publisher:
             evidence = None
         verdict = incidents.inspect(self.path.with_name(self.path.name + ".incidents"),
                                     self.profile, evidence)
+        if verdict.retired and verdict.stop_sha384 is not None and self.numbered is not None:
+            self.numbered.continuity.retire(self.profile, verdict.stop_sha384)
         if verdict.retired or _stop_signal(self.path):
             raise PublicationError("generation stopped")
         if not verdict.allowed or (self.gate is not None and self.gate.incident() is not None):
@@ -170,6 +296,31 @@ class Publisher:
             row = self._row(db, _PENDING)
             return c.decode(row[5]) if row else None
 
+    def pending_status(self, now):
+        """Read current reservation status without invoking publication or I/O adapters."""
+        c.integer(now)
+        if not self.path.is_file():
+            raise Indeterminate("publisher reservation ledger unavailable")
+        try:
+            with _serialized(self.path) as db:
+                self._check_continuity(db, report=True)
+                row = self._row(db, _PENDING)
+        except (sqlite3.Error, OSError):
+            raise Indeterminate("publisher reservation ledger unavailable") from None
+        if row is None:
+            return None
+        return PendingStatus(row[0], row[3], now >= row[3], c.digest(row[1]))
+
+    def archived_batch(self, revision):
+        """Return copies of the exact archived policy and storage bytes for independent custody."""
+        c.integer(revision)
+        with _serialized(self.path) as db:
+            self._check_continuity(db)
+            row = db.execute("SELECT policy FROM decisions WHERE revision=?", (revision,)).fetchone()
+            if row is None:
+                raise PublicationError("unknown publication revision")
+            return row[0], self._batch(db, revision)
+
     def summary(self, revision=None):
         """Read the supervised review summary for an exact or latest reservation."""
         with _serialized(self.path) as db:
@@ -183,6 +334,10 @@ class Publisher:
         return dict(db.execute("SELECT name, contents FROM batch WHERE revision=?", (revision,)))
 
     def _fetch(self, raw, objects, now, previous=None):
+        if self.numbered is not None:
+            revision = records.decode(raw, 512_000)["revision"]
+            physical = numbered_records.batch(revision, objects)
+            objects = numbered_records.Numbered(self.profile, physical.get, floor=revision)
         with tempfile.TemporaryDirectory(prefix="policy-verification-") as tmp:
             policy, deadline = records.fetch(self.profile, self.anchor, objects, now,
                                              Path(tmp) / "tuf", previous)
@@ -215,6 +370,7 @@ class Publisher:
         return StalledReservation(blocked)
 
     def _predecessor(self, db, now, *, release=False):
+        self._check_continuity(db)
         pending = self._row(db, _PENDING)
         if pending is not None:
             if now >= pending[3]:
@@ -314,16 +470,23 @@ class Publisher:
 
     def _save(self, db, policy, raw, contents, deadline, status, entry, summary):
         revision = policy["revision"]
+        before = self._fingerprint(db) if self.numbered is not None else None
         db.execute("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, NULL)",
                    (revision, raw, None if entry is None else c.encode(entry), deadline,
                     status, c.encode(summary)))
+        physical = numbered_records.batch(revision, contents) if self.numbered is not None else contents
+        names = self._names(revision, raw)
+        if self.numbered is not None:
+            names = names - {TIMESTAMP} | {numbered_records.slot(revision)}
         db.executemany("INSERT INTO batch VALUES (?, ?, ?)",
-                       ((revision, name, contents[name]) for name in self._names(revision, raw)))
+                       ((revision, name, physical[name]) for name in names))
+        self._advance_continuity(db, before)
 
     def seed(self, policy, now):
         """Record a replacement first decision from independent recovery evidence."""
         with _serialized(self.path) as db:
             now = self._start(now)
+            self._check_continuity(db)
             if self.profile["generation"] <= 1 or policy["revision"] != 1:
                 raise PublicationError("expected a recovered first decision")
             row = db.execute("SELECT policy FROM decisions WHERE revision=1 AND status=?",
@@ -333,7 +496,15 @@ class Publisher:
                 if row[0] != raw:
                     raise PublicationError("conflicting recovered decision")
                 return policy
-            public = self.store.read_metadata()
+            if self.numbered is None:
+                public = self.store.read_metadata()
+            else:
+                public = self._read_numbered(1, raw)
+                try:
+                    if self.numbered.reader.get(numbered_records.slot(2)) is not None:
+                        raise Indeterminate("replacement public head differs from supervised first decision")
+                except (OSError, ValueError) as exc:
+                    raise Indeterminate("replacement numbered readback unavailable") from exc
             if not self._names(1, raw) <= public.keys():
                 raise Indeterminate("recovered batch missing from store")
             deadline = self._fetch(raw, public, now)
@@ -440,6 +611,10 @@ class Publisher:
             self._check_running()
             self._check_window(now, policy, deadline)
             summary = self._summary(db, policy, previous, deadline, operation)
+            if self.numbered is not None and entry is not None:
+                summary["release_review"] = dict(version=review.version, commit=review.commit,
+                                                 ci_project=ci.project, ci_commit=ci.commit,
+                                                 successful_jobs=sorted(ci.successful_jobs))
             self._save(db, policy, raw, contents, deadline, _PENDING, entry, summary)
 
     def release(self, approval: Approval, ci: CIResult, git, now, *, kit=None, locations=None):
@@ -491,9 +666,94 @@ class Publisher:
             pass
         raise Indeterminate(f"write unconfirmed for {name}")
 
+    def _read_numbered(self, revision, raw):
+        names = self._names(revision, raw)
+        try:
+            return {name: self.numbered.reader.get(numbered_records.slot(revision) if name == TIMESTAMP else name)
+                    for name in names}
+        except (OSError, ValueError):
+            raise Indeterminate("numbered anonymous readback unavailable") from None
+
+    def _write_numbered(self, revision, name, body, guard):
+        # Repeated sends can remain outstanding. They target the same slot
+        # with the same archived bytes. Visibility confirms the exact bytes
+        # available now and makes no statement about outstanding requests.
+        try:
+            current = self.numbered.reader.get(name)
+        except (OSError, ValueError):
+            raise Indeterminate(f"anonymous read unavailable for {name}") from None
+        if current is None:
+            guard()
+            self._record_write(revision, name, True)
+            guard()
+            try:
+                self.numbered.writer.put(name, body)
+            except (OSError, ValueError):
+                pass
+            try:
+                current = self.numbered.reader.get(name)
+            except (OSError, ValueError):
+                raise Indeterminate(f"write unconfirmed for {name}") from None
+        if current is None:
+            raise Indeterminate(f"write unconfirmed for {name}")
+        if current != body:
+            raise PublicationError(f"conflicting bytes at {name}")
+
+    def _git_state(self, git, entry):
+        if not callable(getattr(git, "inspect", None)):
+            raise PublicationError("numbered release requires exact hosting reconciliation")
+        try:
+            state = git.inspect(entry)
+        except OSError:
+            raise Indeterminate("release hosting readback unavailable") from None
+        if state not in (None, "draft", "published"):
+            raise PublicationError("ambiguous release hosting state")
+        return state
+
+    def _promotion_intent(self, revision, entry):
+        expected = dict(scope=self.scope, revision=revision, entry=c.digest(c.encode(entry)))
+        saved = c.decode(self.promotion_log.read_bytes()) if self.promotion_log.exists() else {}
+        if any(saved.get(key) != value for key, value in expected.items()) or "receipt" not in saved:
+            raise PublicationError("published release lacks exact local promotion intent")
+        return expected
+
+    def _stage_numbered_git(self, git, entry, revision, guard):
+        state = self._git_state(git, entry)
+        if state is None:
+            guard()
+            try:
+                git.draft(entry)
+            except OSError:
+                pass
+            state = self._git_state(git, entry)
+        if state is None:
+            raise Indeterminate("release draft unconfirmed")
+        if state == "published":
+            self._promotion_intent(revision, entry)
+        git.verify(entry, "remote")
+
+    def _promote_numbered_git(self, git, entry, revision, receipt, guard):
+        state = self._git_state(git, entry)
+        if state == "draft":
+            guard()
+            journal.save(self.promotion_log, dict(scope=self.scope, revision=revision,
+                                                  entry=c.digest(c.encode(entry)),
+                                                  receipt=c.digest(c.encode(receipt))))
+            guard()
+            try:
+                git.publish(entry)
+            except OSError:
+                pass
+            state = self._git_state(git, entry)
+        if state != "published":
+            raise Indeterminate("release promotion unconfirmed")
+        self._promotion_intent(revision, entry)
+        git.verify(entry, "post")
+
     def resume(self, now, git=None):
         with _serialized(self.path) as db:
             now = self._start(now)
+            self._check_continuity(db)
             pending = self._row(db, _PENDING)
             if pending is None:
                 head = self._row(db, _CONFIRMED)
@@ -507,6 +767,7 @@ class Publisher:
 
             def guard():
                 checked = self._start(now)
+                self._check_continuity(db)
                 if checked >= deadline:
                     raise self._stalled(revision, "approval is outside its validity interval")
                 if checked < policy["approved"]:
@@ -526,20 +787,29 @@ class Publisher:
                     raise PublicationError("release reconciliation requires its Git adapter")
                 entry = records.decode(entry_bytes)
                 git.verify(entry, "local")
-                git.draft(entry)
-                git.verify(entry, "remote")
+                if self.numbered is None:
+                    git.draft(entry)
+                    git.verify(entry, "remote")
+                else:
+                    self._stage_numbered_git(git, entry, revision, guard)
             batch = self._batch(db, revision)
-            predecessor = None if prior is None else self._batch(db, prior[0])[TIMESTAMP]
-            names = sorted(name for name in batch if name != TIMESTAMP) + [TIMESTAMP]
+            timestamp = TIMESTAMP if self.numbered is None else numbered_records.slot(revision)
+            predecessor = (None if prior is None or self.numbered is not None
+                           else self._batch(db, prior[0])[TIMESTAMP])
+            names = sorted(name for name in batch if name != timestamp) + [timestamp]
 
             for name in names:
                 # Staging may outlast availability. Check again at the visibility boundary.
-                if name == TIMESTAMP and material:
+                if name == timestamp and material:
                     self._preflight(policy, guard())
                 guard()
-                self._write(revision, name, batch[name], guard,
-                            predecessor if name == TIMESTAMP else None)
-            public = self.store.read_metadata()
+                if self.numbered is None:
+                    self._write(revision, name, batch[name], guard,
+                                predecessor if name == TIMESTAMP else None)
+                else:
+                    self._write_numbered(revision, name, batch[name], guard)
+            public = (self.store.read_metadata() if self.numbered is None else
+                      numbered_records.batch(revision, self._read_numbered(revision, raw)))
             if any(public.get(name) != batch[name] for name in names):
                 raise Indeterminate("published batch failed anonymous readback")
             issued = guard()
@@ -563,17 +833,23 @@ class Publisher:
             if failure is not None:
                 raise Indeterminate(f"independent observation failed: {failure}") from failure
             if entry_bytes is not None:
-                git.publish(entry)
-                git.verify(entry, "post")
+                if self.numbered is None:
+                    git.publish(entry)
+                    git.verify(entry, "post")
+                else:
+                    self._promote_numbered_git(git, entry, revision, receipt, guard)
             guard()
+            before = self._fingerprint(db) if self.numbered is not None else None
             db.execute("UPDATE decisions SET status=?, observation=? WHERE revision=?",
                        (_CONFIRMED, c.encode(receipt), revision))
+            self._advance_continuity(db, before)
             return policy
 
     def reconcile(self, now, independent):
         """Account for an expired confirmed publication without replaying bytes."""
         with _serialized(self.path) as db:
             now = self._start(now)
+            self._check_continuity(db)
             pending = self._row(db, _PENDING)
             if pending is None:
                 head = self._row(db, _CONFIRMED)
@@ -592,18 +868,24 @@ class Publisher:
                         or type(evidence.public_objects) is not dict):
                     raise Indeterminate("missing or mismatched independent archive")
                 batch = self._batch(db, revision)
-                if evidence.outstanding != () or any(self.store.in_flight(name) for name in batch):
+                if evidence.outstanding != () or (self.numbered is None
+                        and any(self.store.in_flight(name) for name in batch)):
                     raise Indeterminate("historical publication has unresolved writes")
                 if any(evidence.archived_objects.get(name) != body or
                        evidence.public_objects.get(name) != body for name, body in batch.items()):
                     raise Indeterminate("historical batch conflicts or is missing")
                 policy = self._policy(pending)
                 previous = self._policy(self._row(db, _CONFIRMED))
-                if self._fetch(raw, evidence.archived_objects, policy["approved"], previous) != deadline:
+                archive = evidence.archived_objects
+                if self.numbered is not None:
+                    archive = {name: archive[numbered_records.slot(revision) if name == TIMESTAMP else name]
+                               for name in self._names(revision, raw)}
+                if self._fetch(raw, archive, policy["approved"], previous) != deadline:
                     raise Indeterminate("historical deadline mismatch")
                 self._check_running()
-                # The ledger update is the only mutation. A crash leaves the original reservation.
+                before = self._fingerprint(db) if self.numbered is not None else None
                 db.execute("UPDATE decisions SET status=? WHERE revision=?", (_HISTORY, revision))
+                self._advance_continuity(db, before)
             except Indeterminate as exc:
                 raise self._stalled(revision, str(exc)) from exc
             except (InterruptedError, PublicationError) as exc:
