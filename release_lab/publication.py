@@ -118,11 +118,12 @@ class Continuity:
                         db.execute("UPDATE witness SET time=? WHERE id=1", (time,))
                 if update is not None:
                     db.execute("UPDATE witness SET fingerprint=? WHERE id=1", (update,))
+                return saved[2]
         except (sqlite3.Error, OSError):
             raise Indeterminate("publication continuity unavailable; supervised recovery required") from None
 
     def check(self, scope, fingerprint, *, report=False):
-        self._access(scope, expected=fingerprint, compare=True, report=report)
+        return self._access(scope, expected=fingerprint, compare=True, report=report)
 
     def advance(self, scope, before, after):
         self._access(scope, expected=before, compare=True, update=after)
@@ -203,8 +204,9 @@ class Publisher:
             receipt=None if receipt is None else c.digest(receipt))))
 
     def _check_continuity(self, db, *, report=False):
-        if self.numbered is not None:
-            self.numbered.continuity.check(self.scope, self._fingerprint(db), report=report)
+        if self.numbered is None:
+            return 0
+        return self.numbered.continuity.check(self.scope, self._fingerprint(db), report=report)
 
     def _advance_continuity(self, db, before):
         if self.numbered is not None:
@@ -303,13 +305,13 @@ class Publisher:
             raise Indeterminate("publisher reservation ledger unavailable")
         try:
             with _serialized(self.path) as db:
-                self._check_continuity(db, report=True)
+                floor = self._check_continuity(db, report=True)
                 row = self._row(db, _PENDING)
         except (sqlite3.Error, OSError):
             raise Indeterminate("publisher reservation ledger unavailable") from None
         if row is None:
             return None
-        return PendingStatus(row[0], row[3], now >= row[3], c.digest(row[1]))
+        return PendingStatus(row[0], row[3], max(now, floor) >= row[3], c.digest(row[1]))
 
     def archived_batch(self, revision):
         """Return copies of the exact archived policy and storage bytes for independent custody."""

@@ -259,6 +259,7 @@ class NumberedPublisherTests(unittest.TestCase):
         self.assertEqual((status.revision, status.deadline, status.expired), (2, time, True))
         with self.assertRaises(p.StalledReservation):
             pub.resume(time)
+        self.assertTrue(pub.pending_status(time - 1).expired)
         s.store.finish(numbered.slot(2))
         def history(outstanding):
             return p.HistoricalEvidence(policy, archived, s.store._objects.copy(), outstanding)
