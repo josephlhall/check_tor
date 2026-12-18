@@ -83,7 +83,7 @@ class _Channels:
     def __init__(self, authority, folder, floor=1):
         self.profile = authority.checked()
         self.anchor = authority.anchor
-        public = local_peer.Public(folder, self.profile)
+        public = local_peer.transport(folder, self.profile)
         self.native = native.AnonymousReader(self.profile, public)
         self.objects = numbered.Numbered(self.profile, self.native.get, floor)
         self.incidents = evidence.Reader(self.profile, authority.trust.resolvers,

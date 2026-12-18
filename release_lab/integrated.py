@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
@@ -57,6 +58,8 @@ class Generation:
         journal.save(self.folder / "config/notifications.json", dict(start=now, checks=URLS))
         self.pending_check = schedule.Checks({"pending": "https://checks.invalid/pending"}, self.provider)
         self.requests = 0
+        self.resumes = 0
+        self.stop_calls = 0
         self.lost = False
         self.restart()
 
@@ -116,9 +119,11 @@ class Generation:
     def retry(self, now):
         self.restart()
         self.lost = True
+        self.resumes += 1
         refused(lambda: self.pub.resume(now), "observation failed")
         c.require(self.pending(now), "lost receipt cleared pending")
         self.restart()
+        self.resumes += 1
         second = self.pub.resume(now)
         c.require(not self.pending(now) and self.store.uploads[numbered.slot(2)] == 2,
                   "renewal retry accounting")
@@ -147,26 +152,40 @@ class Generation:
         emergency = publisher.EmergencyStop(self.ledger, self.profile, None, verify, numbered=mode)
         self.store.delay.add("stop.json")
         notice = self.owner.stop
+        self.stop_calls += 1
         refused(lambda: emergency.activate(notice), "unconfirmed")
         (self.public / "dns-0").write_text(r.H(notice))
+        c.require(emergency.status(notice).dns == ("matches", "check"), "missing DNS disagreement")
         (self.public / "dns-1").write_text("offline")
+        self.stop_calls += 1
         refused(lambda: emergency.activate(notice), "unconfirmed")
         report = emergency.status(notice)
         c.require(report.storage == "valid" and not report.confirmed, "partial stop acknowledgment")
         self.store.finish("stop.json")
         (self.public / "dns-1").write_text(r.H(notice))
+        self.stop_calls += 1
         emergency.activate(notice)
         c.require(emergency.status(notice).confirmed and self.store.uploads["stop.json"] == 2,
                   "stop not confirmed")
 
     def replace(self, old, now):
         entry = self.git.sign(self.git.commit)
-        self.git.draft(entry)
         policy = self.owner.policy(now, entries=old["releases"] + [entry], denied=old["denied"])
         policy.update(kit=self.initial, locations=[dict(platform=self.platform, file_id=self.owner.kit_id(1))])
         c.require(self.preflight(policy, now), "replacement preflight")
         writer = self.store.writer("routine")
-        for name, body in numbered.batch(1, self.owner.publish(policy)).items():
+        # Supervised bootstrap fixture. Preserve the exact initial batch
+        # outside routine publisher state before making any object visible.
+        batch = numbered.batch(1, self.owner.publish(policy))
+        archive = self.root / "replacement-seed"
+        archive.mkdir(mode=0o700)
+        for name, body in batch.items():
+            journal.save(archive / name, {"contents": body.hex()})
+        self.git.draft(entry)
+        for name in sorted(batch, key=lambda k: k == numbered.slot(1)):
+            body = bytes.fromhex(c.decode((archive / name).read_bytes())["contents"])
+            c.require(body == batch[name] and self.store.reader.get(name) is None,
+                      "conflicting replacement seed")
             writer.put(name, body)
             c.require(self.store.reader.get(name) == body, "replacement readback")
         reply = self.observe(self.gate.issue(now), now)
@@ -248,10 +267,11 @@ def project_run(root, project, plan):
 
     due = r.START + 2 * WEEK
     # Learn the stop while it is visible. Observe the later suppression separately.
-    old.provider.now = due
-    c.require(old.provider.silent(due), "missing silence alarm")
     c.require("missed" in old.tick(due).alerts, "missed renewal cleared")
+    due += r.DAY
+    c.require(old.provider.silent(due), "missing silence alarm")
     old.stop()
+    c.require(("withdrawal", True) not in old.provider.accepted, "unavailable observer sent a signal")
     refused(lambda: reader.checkout(V1, old.git.remote, denied, due + 10), "retired generation")
     old.alerts(due + 20)
     refused(lambda: old.reader().checkout(V1, old.git.remote, denied, due + 30), "retired generation")
@@ -271,19 +291,23 @@ def project_run(root, project, plan):
     cases["I06"] = "supervised G2 permits V2 and preserves V1 denial"
 
     later = when + WEEK
+    backup = root / "old-journal"
+    shutil.copyfile(new.ledger, backup)
     new.renew(later)
     expiry = later + r.LIFETIME
     refused(lambda: new.pub.resume(expiry), "validity interval")
     c.require(new.pub.pending_status(expiry).expired and new.pending(expiry), "expired uncertainty lost")
+    shutil.copyfile(backup, new.ledger)
+    refused(lambda: new.pub.pending_status(expiry), "continuity mismatch")
     new.witness.mark_restored(new.profile)
     refused(lambda: new.pub.resume(expiry), "supervised recovery")
     cases["I07"] = "expired uncertainty and known restore block publication"
     return dict(project=project, cases=cases, identity=r.H(old.reference.profile),
-                https_requests=sum(g.store.exchange.requests for g in (old, new)),
-                https_body_bytes=sum(g.store.exchange.bytes for g in (old, new)),
+                publisher_https_requests=sum(g.store.exchange.requests for g in (old, new)),
+                publisher_https_body_bytes=sum(g.store.exchange.bytes for g in (old, new)),
                 receipt_requests=old.requests + new.requests,
-                reviews=dict(release=1, renewal=2, material_change=1, replacement=1),
-                handoffs=2, retries=dict(renewal=2, stop=2))
+                scripted_reviews=dict(release=1, renewal=2, material_change=1, replacement=1),
+                scripted_handoffs=2, retries=dict(renewal=old.resumes, stop=old.stop_calls - 1))
 
 
 def run(plan, *, exercise=project_run):

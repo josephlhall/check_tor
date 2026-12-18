@@ -87,9 +87,18 @@ class Public:
             return wire.Response(url, 404)
 
 
+def transport(folder, profile):
+    """Run anonymous fixture reads over TLS without host DNS or a listener."""
+    from .local_tls import HTTPS
+
+    public = Public(folder, profile)
+    return HTTPS(["first.invalid", "second.invalid", "store.invalid"],
+                 lambda request: public(request, timeout=5, max_bytes=native.MAX_PACKAGE))
+
+
 def service(folder):
     config = folder / "config"
-    return watch.Service(config, folder / "state", Public(folder, c.decode((config / "profile.json").read_bytes())))
+    return watch.Service(config, folder / "state", transport(folder, c.decode((config / "profile.json").read_bytes())))
 
 
 class Child:
