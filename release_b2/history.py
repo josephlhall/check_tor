@@ -126,7 +126,7 @@ class _Store:
 
     @contextmanager
     def reuse_reads(self):
-        """Scope sequential HTTPS reuse to this reader and one operation."""
+        """Reuse only this reader's download connection for one operation."""
         _check(self._reads is None)
         self._reads = {}
         try:
@@ -158,8 +158,8 @@ class _Store:
         if start_file_name is not None:
             _check(start_file_name.startswith(prefix) and start_file_id)
             params.update(startFileName=start_file_name, startFileId=start_file_id)
-        page = _request(self.api, _API + "list_file_versions", self.reader, data=params,
-                        connections=self._reads)
+        # A listing connection can go idle while we download the entire page.
+        page = _request(self.api, _API + "list_file_versions", self.reader, data=params)
         rows = page.get("files")
         _check(type(rows) is list and len(rows) <= count and all(
             type(row) is dict and row.get("bucketId") == self.bucket for row in rows))

@@ -103,15 +103,17 @@ class NativeHistory(unittest.TestCase):
             routine.quiet()
             routine.quiet()
             self.assertEqual(len(self.calls), 4)
-            self.assertEqual(factory.call_count, 2)
+            hosts = [call.args[0] for call in factory.call_args_list]
+            self.assertEqual(hosts.count(routine.store.download_host), 1)
+            self.assertEqual(hosts.count(routine.store.api), 2)
             emergency.quiet()
-            self.assertEqual(factory.call_count, 4)
+            self.assertEqual(factory.call_count, 5)
             emergency.emergency("intent", b"withdraw")
-            self.assertEqual(factory.call_count, 6)  # Ticket and upload each use a new socket.
+            self.assertEqual(factory.call_count, 7)  # Ticket and upload each use a new socket.
             with self.assertRaises(private.EmergencyPresent):
                 routine.quiet()
-            self.assertEqual(factory.call_count, 6)
-        self.assertEqual(factory.return_value.close.call_count, 6)
+            self.assertEqual(factory.call_count, 8)
+        self.assertEqual(factory.return_value.close.call_count, 8)
 
     def test_failed_read_is_discarded_without_retry(self):
         archive = self.open()
@@ -122,10 +124,10 @@ class NativeHistory(unittest.TestCase):
                 with self.assertRaises(private.Unavailable):
                     archive.quiet()
             self.assertEqual(len(self.calls), 3)
-            factory.return_value.close.assert_called_once()
+            self.assertEqual(factory.return_value.close.call_count, 2)
             archive.quiet()
-            self.assertEqual(factory.call_count, 3)
-        self.assertEqual(factory.return_value.close.call_count, 3)
+            self.assertEqual(factory.call_count, 4)
+        self.assertEqual(factory.return_value.close.call_count, 4)
 
     def test_server_close_and_interrupted_scope_release_connections(self):
         archive = self.open()

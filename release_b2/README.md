@@ -50,8 +50,9 @@ timeout is per operation, not an overall withdrawal deadline.
 
 For one sequential renewal, wrap the publisher call in
 `with archive.store.reuse_reads():`, where `archive` is the history returned
-by `open_history` for that publisher. The reader can reuse one HTTPS connection
-per origin until the block exits. Each comparison still lists versions and
+by `open_history` for that publisher. Only downloads reuse an HTTPS connection.
+Each listing opens a fresh connection because the previous one may have
+closed while the reader downloaded a page. Each comparison still lists versions and
 downloads their contents. A server can close a connection at any time.
 Read errors still interrupt the operation. Upload tickets and uploads always
 use fresh connections, even when the reader and writer share an API host.
