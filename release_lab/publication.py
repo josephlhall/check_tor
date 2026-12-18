@@ -489,6 +489,40 @@ class Publisher:
                        ((revision, name, physical[name]) for name in names))
         self._advance_continuity(db, before)
 
+    def reserve_replacement(self, prior, step, batch, ci, now):
+        """Reserve a supervised adjacent generation before any remote mutation.
+
+        The prior reference and the exact signed input archive are supplied
+        independently. The normal resume path owns all writes and promotion.
+        """
+        from . import recovery
+
+        if self.numbered is None or not callable(self.clock):
+            raise PublicationError("replacement requires numbered publication and a live clock")
+        with _serialized(self.path) as db:
+            now = self._start(now)
+            self._check_continuity(db)
+            if db.execute("SELECT 1 FROM decisions").fetchone() or self._release_intent(db):
+                raise Indeterminate("replacement already started; reconcile existing history")
+            old = prior.checked(self.profile["project"])
+            _, profile, policy = recovery.verify_link(old, step, now)
+            c.require(profile == self.profile, "different supervised replacement")
+            previous = records.decode(step.predecessor, 512000)
+            c.require(len(policy["releases"]) == len(previous["releases"]) + 1,
+                      "expected one new replacement release")
+            entry = policy["releases"][-1]
+            c.require(entry["version"] not in policy["denied"] and
+                      ci.project == self.profile["project"] and ci.commit == entry["commit"]
+                      and set(self.profile["jobs"]) <= ci.successful_jobs, "replacement CI or release")
+            raw = step.initial
+            c.require(set(batch) == self._names(1, raw), "incomplete replacement archive")
+            deadline = self._fetch(raw, batch, now)
+            self._check_window(self._start(now), policy, deadline)
+            summary = self._summary(db, policy, None, deadline, "replacement")
+            summary.update(authority_changed=True, checkpoint=c.digest(step.checkpoint),
+                           commit=entry["commit"], jobs=sorted(ci.successful_jobs))
+            self._save(db, policy, raw, batch, deadline, _PENDING, entry, summary)
+
     def seed(self, policy, now):
         """Record a replacement first decision from independent recovery evidence."""
         with _serialized(self.path) as db:
@@ -759,7 +793,7 @@ class Publisher:
             if expected is not None:
                 current = pending if pending is not None else self._row(db, _CONFIRMED)
                 if current is None or (current[0], c.digest(current[1])) != expected:
-                    raise PublicationError("publication differs from the exact renewal reservation")
+                    raise PublicationError("publication differs from the exact reservation")
             if pending is None:
                 head = self._row(db, _CONFIRMED)
                 if head is None or head[4] == _HISTORY:

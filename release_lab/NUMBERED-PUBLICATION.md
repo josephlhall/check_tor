@@ -62,6 +62,18 @@ routine publication. A crash between two durable commits can also leave a
 mismatch. Use supervised recovery in each case. Rolling back both independent
 stores together can conceal their divergence from public history.
 
+## Supervised replacement
+
+Supply the independently authenticated previous profile, signed retirement,
+adjacent recovery link, exact signed initial batch and successful CI evidence
+for the reviewed new release. Archive them separately before reserving.
+`reserve_replacement` verifies the same link as the reader and binds the
+batch to the new ledger. Reopen the ledger and use `resume` with the expected
+revision and policy digest after interruption. This reuses the normal draft,
+readback, fresh receipt and promotion checks. An existing promoted release
+must still match the saved intent. The fixture's older `seed` operation
+imports previously confirmed history and cannot promote a release.
+
 ## Withdrawal and hosting
 
 The emergency operation records the independently signed notice fingerprint in

@@ -32,11 +32,11 @@ temporary directory. Discard that rehearsal and restart with new identities.
 | Case | Expected outcome |
 | --- | --- |
 | I01 | A lost upload reply is reconciled. A fresh receipt precedes promotion. Supervised installation selects the exact signed checkout. |
-| I02 | A partial renewal and lost receipt leave the reservation pending until exact retry and fresh confirmation. |
+| I02 | One approval survives a delayed write, a controller restart and a lost receipt. The guided retry confirms the same reservation. |
 | I03 | Hiding the second timestamp can conceal the third from a clean reader. An independent third-revision requirement reaches the denial directly. |
 | I04 | Installing the second kit and completing the delayed renewal cannot undo the third decision’s denial. |
 | I05 | A missed renewal and observation silence overlap a withdrawal. Disagreeing resolvers and incomplete reads withhold confirmation. After restart the observer and reader retain withdrawal through suppression and simulated delivery failures. |
-| I06 | A supervised adjacent-generation transition permits the second release and retains the denial. |
+| I06 | A supervised replacement resumes from its archive after restart and a lost receipt. It permits the second release and retains the denial. |
 | I07 | Expiry leaves publication unresolved. A restored earlier journal conflicts with independent history. |
 
 The baseline C01–C22 and focused suites cover additional permutations,
@@ -59,7 +59,7 @@ contract](CANDIDATE-02.md), [publication procedure](NUMBERED-PUBLICATION.md),
   introduction is a test input. OS pipes stand in for the SSH session. All
   roles share a test machine. Separate state paths model custody and do not
   isolate a malicious principal. The supervised replacement fixture archives
-  the seed before publication and checks a fresh receipt before adoption.
+  the signed batch before publication and uses the ordinary promotion gate.
   It does not test a live replacement ceremony after a crash.
 * Publisher HTTPS counts include the routine and emergency Native operations,
   archive preflights and public controls through that adapter. They count

@@ -21,6 +21,7 @@ from . import (
     observer,
     publisher,
     recovery,
+    renewal,
     schedule,
 )
 from . import publication as p
@@ -90,12 +91,12 @@ class Generation:
             raise TimeoutError("synthetic receipt lost")
         return reply
 
-    def restart(self):
+    def restart(self, clock=None):
         self.gate = observer.Gate(self.controller / "gate", self.profile, self.peer)
         mode = p.NumberedPublication(self.store.reader, self.store.writer("routine"), self.witness)
         self.pub = p.Publisher(self.ledger, self.profile, self.anchor, None, self.owner.publish,
                                self.gate, self.observe, self.oversight.incidents.read_incidents,
-                               preflight=self.preflight, numbered=mode)
+                               clock=clock, preflight=self.preflight, numbered=mode)
 
     def preflight(self, policy, now):
         enrollment.download_package(self.profile, self.anchor, policy, self.platform,
@@ -130,17 +131,36 @@ class Generation:
         refused(lambda: self.pub.renew(p.Approval.confirm(review, preview), now), "unconfirmed")
         c.require(self.pending(now), "lost pending alert")
 
-    def retry(self, now):
+    def guided_renewal(self, now):
+        reviews = []
+        self.provider.now = now
+        self.store.delay.add(numbered.slot(2))
+
+        def approve(preview):
+            reviews.append(preview)
+            return p.Approval.confirm(p.Renewal(self.profile["project"], 1, 1, now), preview)
+
+        def backoff(seconds):
+            self.resumes += 1
+            c.require(self.pending(self.provider.now), "lost pending alert")
+            # Advance a short simulated interval. The approval is unchanged.
+            self.provider.now += 5
+            if self.resumes == 1:
+                raise InterruptedError("synthetic controller restart")
+
+        for attempt in range(2):
+            self.restart(clock=lambda: self.provider.now)
+            try:
+                second = renewal.run(self.pub, now + r.LIFETIME, approve, self.pending_check,
+                                     wait=backoff)
+            except InterruptedError:
+                c.require(attempt == 0, "unexpected second interruption")
+                self.lost = True
+            else:
+                break
+        c.require(len(reviews) == 1 and self.resumes == 2 and not self.pending(self.provider.now)
+                  and self.store.uploads[numbered.slot(2)] == 2, "renewal retry accounting")
         self.restart()
-        self.lost = True
-        self.resumes += 1
-        refused(lambda: self.pub.resume(now), "observation failed")
-        c.require(self.pending(now), "lost receipt cleared pending")
-        self.restart()
-        self.resumes += 1
-        second = self.pub.resume(now)
-        c.require(not self.pending(now) and self.store.uploads[numbered.slot(2)] == 2,
-                  "renewal retry accounting")
         return second
 
     def deny(self, second, now):
@@ -182,32 +202,35 @@ class Generation:
         c.require(emergency.status(notice).confirmed and self.store.uploads["stop.json"] == 2,
                   "stop not confirmed")
 
-    def replace(self, old, now):
-        entry = self.git.sign(self.git.commit)
+    def replace(self, prior, old, now):
+        review = p.Review(self.profile["project"], 2, 0, now, V2, self.git.commit)
+        ci = p.CIResult(review.project, review.commit, frozenset(self.profile["jobs"]))
+        entry = publisher.reviewed_tag(self.profile, review, ci, self.git, now, old["releases"])
         policy = self.owner.policy(now, entries=old["releases"] + [entry], denied=old["denied"])
         policy.update(kit=self.initial, locations=[dict(platform=self.platform, file_id=self.owner.kit_id(1))])
-        c.require(self.preflight(policy, now), "replacement preflight")
-        writer = self.store.writer("routine")
-        # Supervised bootstrap fixture. Preserve the exact initial batch
-        # outside routine publisher state before making any object visible.
-        batch = numbered.batch(1, self.owner.publish(policy))
+        step = recovery.Transition(prior.owner.stop, c.encode(old),
+                                   prior.owner.transition(old, self.owner, policy),
+                                   self.reference, c.encode(policy))
         archive = self.root / "replacement-seed"
         archive.mkdir(mode=0o700)
+        batch = self.owner.publish(policy)
         for name, body in batch.items():
             journal.save(archive / name, {"contents": body.hex()})
-        self.git.draft(entry)
-        for name in sorted(batch, key=lambda k: k == numbered.slot(1)):
-            body = bytes.fromhex(c.decode((archive / name).read_bytes())["contents"])
-            c.require(body == batch[name] and self.store.reader.get(name) is None,
-                      "conflicting replacement seed")
-            writer.put(name, body)
-            c.require(self.store.reader.get(name) == body, "replacement readback")
-        reply = self.observe(self.gate.issue(now), now)
-        self.gate.accept(reply, now, (1, r.H(c.encode(policy)), policy["expires"]))
-        self.pub.seed(policy, now)
-        self.git.publish(entry)
-        self.git.verify(entry, "post")
-        return policy
+        saved = {k: bytes.fromhex(c.decode((archive / k).read_bytes())["contents"]) for k in batch}
+        self.restart(clock=lambda: now)
+        self.pub.reserve_replacement(prior.reference, step, saved, ci, now)
+        # Simulate a restart after reservation and another after losing the
+        # receipt. Neither may need signing or a new recovery decision.
+        self.restart(clock=lambda: now + 1)
+        self.lost = True
+        refused(lambda: self.pub.resume(now + 1, self.git), "observation failed")
+        c.require(self.git.inspect(entry) == "draft", "replacement promoted without a receipt")
+        self.restart(clock=lambda: now + 2)
+        confirmed = self.pub.resume(now + 2, self.git, expected=(1, c.digest(step.initial)))
+        c.require(confirmed == policy and self.git.inspect(entry) == "published",
+                  "unconfirmed replacement")
+        self.restart()
+        return policy, step
 
     def reader(self):
         from .installed_reader import Authority, InstalledReader, Trust
@@ -264,8 +287,7 @@ def project_run(root, project, plan):
     c.require(not old.tick(r.START + 60).alerts, "initial schedule")
     cases["I01"] = "confirmed release and supervised checkout"
 
-    old.renew(RENEW)
-    second = old.retry(RENEW + 10)
+    second = old.guided_renewal(RENEW)
     c.require(old.reader().checkout(V1, old.git.remote, root / "repeat", RENEW + 30) == selected,
               "repeat checkout mismatch")
     cases["I02"] = "pending until fresh receipt after delayed R2 and lost reply"
@@ -293,10 +315,7 @@ def project_run(root, project, plan):
 
     when = due + 120
     new = Generation(root, project, 2, plan, when)
-    replacement = new.replace(third, when)
-    step = recovery.Transition(old.owner.stop, c.encode(third),
-                               old.owner.transition(third, new.owner, replacement),
-                               new.reference, c.encode(replacement))
+    replacement, step = new.replace(old, third, when)
     restored = new.reader().recover(old.reference, (step,), new.checkpoint(replacement), when + 15)
     c.require(restored["generation"] == 2, "replacement not activated")
     c.require(new.reader().checkout(V2, new.git.remote, root / "recovered", when + 45)
@@ -321,7 +340,7 @@ def project_run(root, project, plan):
                 publisher_https_body_bytes=sum(g.store.exchange.bytes for g in (old, new)),
                 receipt_requests=old.requests + new.requests,
                 scripted_reviews=dict(release=1, renewal=2, material_change=1, replacement=1),
-                scripted_handoffs=2, retries=dict(renewal=old.resumes, stop=old.stop_calls - 1))
+                scripted_handoffs=2, retries=dict(renewal=old.resumes, stop=old.stop_calls - 1, replacement=1))
 
 
 def run(plan, *, exercise=project_run):
