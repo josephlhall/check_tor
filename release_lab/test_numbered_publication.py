@@ -91,6 +91,7 @@ class Scenario:
         self.sign_log = []
         self.evidence = incidents.normal(self.profile)
         self.next_fault = None
+        self.history = None  # Historical fixtures explicitly omit the private store.
 
     def watch(self, label="observer"):
         return observer.Observer(self.home / label, self.profile, self.authority.anchor,
@@ -113,7 +114,7 @@ class Scenario:
     def open(self, observe=None, *, watch=None, settlement=None):
         gate = observer.Gate(self.home / "gate.db", self.profile, self.peer)
         mode = p.NumberedPublication(self.store, self.store, p.Continuity(watch or self.witness_path),
-                                     settlement=settlement)
+                                     settlement=settlement, history=self.history)
         return p.Publisher(self.publisher_path, self.profile, self.authority.anchor,
                            None, self.sign, gate, observe or self.observe,
                            lambda: self.evidence, preflight=lambda policy, now: True, numbered=mode)
@@ -440,7 +441,7 @@ class NumberedPublisherTests(unittest.TestCase):
             return EmergencyStop(s.publisher_path, s.profile, None,
                                  lambda raw: bool(c.authenticate(raw, s.profile, "stop")),
                                  numbered=NumberedStop(read_stop, EmergencyWriter(), read_dns,
-                                                       p.Continuity(s.witness_path)))
+                                                       p.Continuity(s.witness_path), history=s.history))
 
         s.store.fault = numbered.slot(2)
         with self.assertRaises(p.Indeterminate):

@@ -90,3 +90,58 @@ published release after a lost response is examined against the archived
 promotion intent and a fresh observer receipt. This models the reconciliation
 contract for an eventual hosting adapter. The lab creates only disposable Git
 objects and synthetic release metadata.
+
+## Private history in the integrated rehearsal
+
+Use one active publisher. Give it a separately initialized history for the
+project and generation. Pin the store identity and scope at setup and retain
+the same configuration across restarts. The publisher journal and continuity
+witness remember that choice. Older offline fixtures explicitly pass
+`history=None`. A protected journal cannot switch to that mode or import a
+confirmed decision with `seed`.
+
+The private store can stop work when it disagrees with the publisher. It
+cannot authorize recovery. The lab models version listings and immutable
+file IDs in memory. It has no provider credentials or live storage adapter.
+
+1. Compare the local journal with every private reservation and batch version
+   before offering a decision. After review, record a claim bound to the
+   predecessor, revision and reviewed intent. Check it before signing, including
+   before creating a Git tag. A supervised replacement brings an independently
+   signed archive and recovery link instead of requesting another signature.
+2. Commit the signed bytes locally. Record a digest manifest bound to the
+   claim. Keep the exact signed archive separately. Digests cannot reconstruct
+   missing bytes.
+3. On every resume, compare the archive with private history again. Walk both
+   parts of each continuation cursor and check contents by version ID. A
+   repeated upload of identical bytes is acceptable. A conflicting version
+   or hide marker blocks progress even if the latest version looks correct.
+4. Check the emergency prefix from its beginning, independently of reservation
+   pagination. A writer can insert a record behind a listing cursor. Even one
+   entry requires a hold. Repeat this short read before signing, sending the
+   timestamp, promoting a release and confirming locally. Check the clock
+   again after slow reads. These reads add no routine operator approvals.
+
+### When to stop and what to retain
+
+- If a read is temporarily unavailable, pause. Recheck the original reservation
+  and deadlines before retrying. Never treat an inaccessible store as empty.
+- For a lost write acknowledgment, an orphan claim, a missing or conflicting
+  manifest, or a known restore, preserve the journal and archive. Escalate for
+  supervised reconciliation. Do not reuse the number, recreate a signature,
+  initialize another store or edit the witness to clear a hold.
+- During withdrawal, retain the exact authenticated notice locally. Attempt
+  one independent intent record before dispatch and one outcome afterward.
+  Proceed with withdrawal even when recording fails. Record any failure and
+  the observed public result separately with the operator. Preserve alerts
+  and monitoring gaps before service resumes. A quiet sample cannot explain
+  an outage. Require independent incident history and a current authenticated
+  checkpoint before allowing recovery. A signed retirement remains binding.
+
+A timestamp already in flight may become visible while local confirmation
+remains pending. A withdrawal after the last read may arrive too late to
+prevent confirmation. A withdrawal that left no surviving evidence, or a
+joint rollback of local and private history, can go undetected. The private
+store shares its administrator with the mirror in the proposed deployment.
+The checks assume a single writer and provide neither exclusive reservation
+nor atomic ordering with an external emergency.

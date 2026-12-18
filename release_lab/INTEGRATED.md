@@ -37,12 +37,20 @@ temporary directory. Discard that rehearsal and restart with new identities.
 | I04 | Installing the second kit and completing the delayed renewal cannot undo the third decision’s denial. |
 | I05 | A missed renewal and observation silence overlap a withdrawal. Disagreeing resolvers and incomplete reads withhold confirmation. After restart the observer and reader retain withdrawal through suppression and simulated delivery failures. |
 | I06 | A supervised replacement resumes from its archive after restart and a lost receipt. It permits the second release and retains the denial. |
-| I07 | Expiry leaves publication unresolved. A restored earlier journal conflicts with independent history. |
+| I07 | Expiry leaves publication unresolved. Restoring both the journal and continuity witness still blocks direct resume because the private history is ahead. The refused attempt sends and signs nothing. |
+| I08 | A different project's history cannot open the controller. An off-host withdrawal is confirmed publicly while the controller and observer are idle. After public suppression, private history blocks resume. A second attempt inserts the withdrawal during a paginated history scan and the fresh emergency read catches it. A restart preserves the learned incident after the simulator suppresses the emergency records. |
+| I09 | A quiet weekly renewal uses one approval. The guided retry after an interrupted attempt uses the exact existing reservation and zero additional approvals. An exact recheck of an already confirmed renewal makes no signature, send or observation. |
+| I10 | An intent inserted after the last emergency read can leave the current attempt already confirmed. The next resume sees the retained intent and stops. |
 
 The baseline C01–C22 and focused suites cover additional permutations,
 including interruption at each upload, tag or hosting ambiguity, failed
 promotion, deadline and daylight changes, an authentic obsolete verifier,
-two recovery predecessors and whole-state rollback. See the [numbered
+two recovery predecessors and whole-state rollback. The focused private
+history and publication suites inject missing, stale, conflicting and hidden
+records. They interrupt claim and batch writes before storage commits them
+and after commit but before acknowledgement. These cases distinguish refusal before signing from refusal after an exact batch
+has been archived and before sending. A withdrawal during publication can
+leave public bytes visible while local confirmation remains pending. See the [numbered
 contract](CANDIDATE-02.md), [publication procedure](NUMBERED-PUBLICATION.md),
 [installed reader](INSTALLED-READER.md) and [observer](OBSERVER.md).
 
@@ -66,9 +74,23 @@ contract](CANDIDATE-02.md), [publication procedure](NUMBERED-PUBLICATION.md),
   application body bytes in both directions, excluding HTTP headers, TLS
   overhead and separate observer, installed-reader and notification traffic.
   The report counts observation challenges and retry calls separately.
-  Reviews and handoffs describe the scripted operator decisions. They are
-  not human time measurements. Peak resident sizes are for the driver and
-  the largest child reported by the OS, never a sum or a host sizing claim.
+  The renewal comparison includes wall time, scripted decisions and private
+  history reads grouped by operation. It compares a complete quiet renewal
+  with a restarted guided retry and an exact recheck after confirmation.
+  These phases encounter different existing history depths. The fixture
+  simulates backoff without waiting the configured production intervals.
+  Reviews and handoffs count scripted operator decisions. Peak resident sizes
+  are for the driver and the largest child reported by the OS.
+
+A public withdrawal can briefly satisfy the stop operator's readback while
+the publisher and observer retain no local evidence. The rehearsal suppresses
+the public signals and shows that a controller unaware of that episode also
+misses it if the administrator conceals the relevant private records or if
+the recording attempt fails. The controller that had learned an incident
+remains blocked and requires independently supervised recovery. The private
+history model and the installed exercise share one host and one synthetic
+backend. A deployment still needs independent verification of storage
+availability and administrative separation.
 
 ## Before closing #99
 

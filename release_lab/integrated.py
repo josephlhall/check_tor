@@ -8,6 +8,8 @@ import shutil
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter_ns
+from unittest.mock import patch
 
 from . import contract as c
 from . import (
@@ -19,6 +21,7 @@ from . import (
     native,
     numbered,
     observer,
+    private_history,
     publisher,
     recovery,
     renewal,
@@ -68,6 +71,8 @@ class Generation:
         self.controller.mkdir()
         self.ledger = self.controller / "publication.db"
         self.witness = p.Continuity.initialize(root / f"witness-{generation}", self.profile)
+        self.history = private_history.History.create(r.scope(self.profile))
+        self.signatures = 0
         self.oversight = local_peer.service(self.folder)
         self.provider = Provider()
         journal.save(self.folder / "config/notifications.json", dict(start=now, checks=URLS))
@@ -91,12 +96,30 @@ class Generation:
             raise TimeoutError("synthetic receipt lost")
         return reply
 
+    def sign(self, policy):
+        self.signatures += 1
+        return self.owner.publish(policy)
+
+    def controller_at(self, controller, witness, history, clock=None):
+        gate = observer.Gate(controller / "gate", self.profile, self.peer)
+        mode = p.NumberedPublication(self.store.reader, self.store.writer("routine"), witness,
+                                     history=history)
+        return p.Publisher(controller / self.ledger.name, self.profile, self.anchor, None, self.sign,
+                           gate, self.observe, self.oversight.incidents.read_incidents,
+                           clock=clock, preflight=self.preflight, numbered=mode)
+
     def restart(self, clock=None):
-        self.gate = observer.Gate(self.controller / "gate", self.profile, self.peer)
-        mode = p.NumberedPublication(self.store.reader, self.store.writer("routine"), self.witness)
-        self.pub = p.Publisher(self.ledger, self.profile, self.anchor, None, self.owner.publish,
-                               self.gate, self.observe, self.oversight.incidents.read_incidents,
-                               clock=clock, preflight=self.preflight, numbered=mode)
+        self.pub = self.controller_at(self.controller, self.witness, self.history, clock)
+
+    def copy_controller(self, folder):
+        folder.mkdir()
+        controller, witness = folder / "controller", folder / "witness"
+        shutil.copytree(self.controller, controller)
+        shutil.copyfile(self.witness.path, witness)
+        return controller, p.Continuity(witness)
+
+    def counts(self):
+        return (self.signatures, self.store.uploads.copy(), self.requests)
 
     def preflight(self, policy, now):
         enrollment.download_package(self.profile, self.anchor, policy, self.platform,
@@ -124,15 +147,20 @@ class Generation:
         c.require(self.git.inspect(first["releases"][0]) == "published", "missing publication")
         return first
 
-    def renew(self, now):
-        review = p.Renewal(self.profile["project"], self.profile["generation"], 1, now)
+    def renew(self, now, *, delay=False):
+        review = p.Renewal(self.profile["project"], self.profile["generation"],
+                           self.pub.head()["revision"], now)
         preview = self.pub.preview_renewal(now, now + r.LIFETIME)
-        self.store.delay.add(numbered.slot(2))
-        refused(lambda: self.pub.renew(p.Approval.confirm(review, preview), now), "unconfirmed")
-        c.require(self.pending(now), "lost pending alert")
+        if delay:
+            self.store.delay.add(numbered.slot(preview["revision"]))
+            refused(lambda: self.pub.renew(p.Approval.confirm(review, preview), now), "unconfirmed")
+            c.require(self.pending(now), "lost pending alert")
+            return preview["revision"]
+        return self.pub.renew(p.Approval.confirm(review, preview), now)
 
     def guided_renewal(self, now):
         reviews = []
+        signatures = self.signatures
         self.provider.now = now
         self.store.delay.add(numbered.slot(2))
 
@@ -151,14 +179,21 @@ class Generation:
         for attempt in range(2):
             self.restart(clock=lambda: self.provider.now)
             try:
-                second = renewal.run(self.pub, now + r.LIFETIME, approve, self.pending_check,
-                                     wait=backoff)
+                def attempt_renewal():
+                    return renewal.run(self.pub, now + r.LIFETIME, approve, self.pending_check,
+                                       wait=backoff)
+
+                if attempt == 0:
+                    second = attempt_renewal()
+                else:
+                    second, self.guided_retry_measurement = self.measure(attempt_renewal, 0)
             except InterruptedError:
                 c.require(attempt == 0, "unexpected second interruption")
                 self.lost = True
             else:
                 break
-        c.require(len(reviews) == 1 and self.resumes == 2 and not self.pending(self.provider.now)
+        c.require(len(reviews) == 1 and self.signatures == signatures + 1 and self.resumes == 2
+                  and not self.pending(self.provider.now)
                   and self.store.uploads[numbered.slot(2)] == 2, "renewal retry accounting")
         self.restart()
         return second
@@ -175,15 +210,19 @@ class Generation:
             c.require(all(self.store.reader.get(k) == v for k, v in batch.items()), "archive mismatch")
         return third
 
-    def stop(self):
+    def emergency(self, ledger, witness):
         def verify(raw):
             c.authenticate(raw, self.profile, "stop")
             return raw == self.owner.stop
 
         read = self.oversight.incidents.read_incidents
         mode = publisher.NumberedStop(self.store.reader.notice, self.store.writer("emergency"),
-                                      lambda: read().dns, peers=read().peers, continuity=self.witness)
-        emergency = publisher.EmergencyStop(self.ledger, self.profile, None, verify, numbered=mode)
+                                      lambda: read().dns, peers=read().peers, continuity=witness,
+                                      history=self.history)
+        return publisher.EmergencyStop(ledger, self.profile, None, verify, numbered=mode)
+
+    def stop(self):
+        emergency = self.emergency(self.ledger, self.witness)
         self.store.delay.add("stop.json")
         notice = self.owner.stop
         self.stop_calls += 1
@@ -201,6 +240,103 @@ class Generation:
         emergency.activate(notice)
         c.require(emergency.status(notice).confirmed and self.store.uploads["stop.json"] == 2,
                   "stop not confirmed")
+
+    def hide_public_stop(self):
+        for name in ("stop.json", "dns-0", "dns-1"):
+            (self.public / name).unlink()
+
+    def offhost_stop(self, folder, *, archive=True):
+        # Separate local state models the emergency operator on another host.
+        folder.mkdir()
+        witness = p.Continuity.initialize(folder / "witness", self.profile)
+        notice = self.owner.stop
+        for label in ("dns-0", "dns-1"):
+            (self.public / label).write_text(r.H(notice))
+        operator = self.emergency(folder / self.ledger.name, witness)
+        if archive:
+            operator.activate(notice)
+        else:
+            self.history.store.outage = True
+            try:
+                refused(lambda: operator.activate(notice),
+                        "public stop confirmed; private history recording unconfirmed")
+            finally:
+                self.history.store.outage = False
+        c.require(operator.status(notice).confirmed, "off-host stop never became public")
+        self.hide_public_stop()
+
+    def offhost_incidents(self, prior_policy, now):
+        history = private_history.History(self.history.store, self.history.scope,
+                                          self.history.identity, page_size=1)
+        remote = history.store
+        for insertion in ("while-offline", "behind-cursor"):
+            controller, witness = self.copy_controller(self.root / f"controller-{insertion}")
+            operator = self.root / f"operator-{insertion}"
+            inserted = False
+
+            def behind_cursor(prefix, page):
+                nonlocal inserted
+                if prefix == history.history_prefix and page["nextFileName"] is not None:
+                    remote.after_page = None
+                    self.offhost_stop(operator)
+                    inserted = True
+
+            def resume():
+                return self.controller_at(controller, witness, history).resume(now)
+
+            before = self.counts()
+            if insertion == "while-offline":
+                self.offhost_stop(operator)
+                inserted = True
+            else:
+                remote.after_page = behind_cursor
+            try:
+                resume()
+            except p.Indeterminate as exc:
+                c.require(isinstance(exc.__cause__, private_history.EmergencyPresent),
+                          "resume stopped for a different reason")
+            else:
+                raise AssertionError("resume missed the off-host incident")
+            finally:
+                remote.after_page = None
+            c.require(inserted and self.signatures == before[0] and self.requests == before[2]
+                      and self.store.uploads - before[1] == {"stop.json": 1},
+                      "off-host incident allowed routine work")
+
+            # Suppression can deceive a fresh controller but cannot clear a
+            # latch held by the controller that observed the private evidence.
+            for name in tuple(remote.versions):
+                if name.startswith(history.emergency_prefix):
+                    del remote.versions[name]
+            history.quiet()
+            refused(resume, "continuity stopped", "supervised recovery")
+
+        before = self.counts()
+        c.require(self.pub.resume(now + 1) == prior_policy and self.counts() == before,
+                  "suppressed intent was independently observable")
+        self.offhost_stop(self.root / "operator-no-record", archive=False)
+        before = self.counts()
+        c.require(self.pub.resume(now + 2) == prior_policy and self.counts() == before,
+                  "unrecorded intent was independently observable")
+
+    def check_foreign_history(self, now):
+        project = "medlar" if self.profile["project"] == "quince" else "quince"
+        foreign = private_history.History.create(r.scope(r.Authority(project=project).profile))
+        controller, witness = self.copy_controller(self.root / "foreign-controller")
+        before = self.counts()
+        refused(lambda: self.controller_at(controller, witness, foreign).resume(now),
+                "private history", "history scope")
+        c.require(self.counts() == before, "foreign evidence allowed routine work")
+
+    def measure(self, action, approvals):
+        before = self.history.store.requests.copy()
+        start = perf_counter_ns()
+        result = action()
+        elapsed = perf_counter_ns() - start
+        after = self.history.store.requests - before
+        reads = {kind: count for kind, count in sorted(after.items())
+                 if not kind.startswith("write:")}
+        return result, dict(elapsed_ns=elapsed, approval_decisions=approvals, history_reads=reads)
 
     def replace(self, prior, old, now):
         review = p.Review(self.profile["project"], 2, 0, now, V2, self.git.commit)
@@ -268,8 +404,7 @@ class Generation:
         refused(lambda: self.tick(due + 1), "acceptance incomplete")
         c.require(("withdrawal", True) in self.provider.accepted and
                   ("withdrawal", True, "Signal") not in self.provider.delivered, "silent drop")
-        for name in ("stop.json", "dns-0", "dns-1"):
-            (self.public / name).unlink()
+        self.hide_public_stop()
         self.provider.faults = dict.fromkeys(URLS, "timeout")
         refused(lambda: self.tick(due + 2), "acceptance incomplete")
         self.provider.faults.clear()
@@ -323,23 +458,65 @@ def project_run(root, project, plan):
     refused(lambda: new.reader().checkout(V1, new.git.remote, denied, when + 60), "withdrawn version")
     cases["I06"] = "supervised G2 permits V2 and preserves V1 denial"
 
-    later = when + WEEK
-    backup = root / "old-journal"
-    shutil.copyfile(new.ledger, backup)
-    new.renew(later)
+    new.check_foreign_history(when + 90)
+    new.offhost_incidents(replacement, when + 100)
+    cases["I08"] = "private emergency caught behind cursor and latched across restart"
+
+    quiet_at = when + WEEK
+    before = new.signatures
+    quiet, renewal_measurement = new.measure(lambda: new.renew(quiet_at), 1)
+    c.require(new.signatures == before + 1, "quiet renewal signature accounting")
+    exact = (quiet["revision"], c.digest(c.encode(quiet)))
+    new.restart()
+    before = new.counts()
+    retry, retry_measurement = new.measure(lambda: new.pub.resume(quiet_at + 1, expected=exact), 0)
+    c.require(retry == quiet and new.counts() == before, "exact retry repeated routine work")
+    cases["I09"] = "quiet renewal approved once and exact retry reused archived bytes"
+
+    later = quiet_at + WEEK
+    rollback_controller, rollback_witness = new.copy_controller(root / "rollback")
+    revision = new.renew(later, delay=True)
+    late_controller, late_witness = new.copy_controller(root / "late")
     expiry = later + r.LIFETIME
     refused(lambda: new.pub.resume(expiry), "validity interval")
     c.require(new.pub.pending_status(expiry).expired and new.pending(expiry), "expired uncertainty lost")
-    shutil.copyfile(backup, new.ledger)
+    # Retain the original single-journal rollback control before testing
+    # rollback of both local databases against surviving private history.
+    shutil.copyfile(rollback_controller / new.ledger.name, new.ledger)
     refused(lambda: new.pub.pending_status(expiry), "continuity mismatch")
     new.witness.mark_restored(new.profile)
     refused(lambda: new.pub.resume(expiry), "supervised recovery")
-    cases["I07"] = "expired uncertainty and known restore block publication"
+    before = new.counts()
+    refused(lambda: new.controller_at(rollback_controller, rollback_witness, new.history).resume(later),
+            "private history")
+    refused(lambda: new.controller_at(rollback_controller, rollback_witness, new.history).resume(later),
+            "continuity stopped", "supervised recovery")
+    c.require(new.counts() == before, "joint restore allowed routine work")
+    cases["I07"] = "expiry and direct resume after joint restore withhold publication"
+
+    # Inject after the final empty read, inside the local confirmation write.
+    # A later attempt sees the intent but cannot undo that confirmation.
+    new.store.finish(numbered.slot(revision))
+    late = new.controller_at(late_controller, late_witness, new.history)
+    advance = late_witness.advance
+
+    def late_intent(*args):
+        new.history.emergency("intent", c.encode(dict(notice_sha384=r.H(new.owner.stop))))
+        return advance(*args)
+
+    with patch.object(late_witness, "advance", side_effect=late_intent):
+        confirmed = late.resume(later + 1)
+    c.require(confirmed["revision"] == revision and late.head() == confirmed,
+              "late event did not exercise committed confirmation")
+    refused(lambda: late.resume(later + 2), "private history", "emergency")
+    cases["I10"] = "LIMIT emergency after final read leaves already confirmed publication"
     return dict(project=project, cases=cases, identity=r.H(old.reference.profile),
                 publisher_https_requests=sum(g.store.exchange.requests for g in (old, new)),
                 publisher_https_body_bytes=sum(g.store.exchange.bytes for g in (old, new)),
                 receipt_requests=old.requests + new.requests,
-                scripted_reviews=dict(release=1, renewal=2, material_change=1, replacement=1),
+                scripted_reviews=dict(release=1, renewal=3, material_change=1, replacement=1),
+                renewal_comparison=dict(normal=renewal_measurement, exact_retry=old.guided_retry_measurement,
+                                        confirmed_recheck=retry_measurement),
                 scripted_handoffs=2, retries=dict(renewal=old.resumes, stop=old.stop_calls - 1, replacement=1))
 
 
