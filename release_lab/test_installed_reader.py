@@ -24,7 +24,9 @@ class InstalledReaderChecks(TestCase):
         self.top = Path(work.name)
         self.plan = kits.read_plan(inputs)
         self.platform = self.plan["platform"]
-        ssh = self.plan["inputs"]["ssh"].path
+        ssh = self.top / "ssh-keygen"
+        ssh.write_bytes(kits._measured(self.plan["inputs"]["ssh"]))
+        ssh.chmod(0o700)
         self.repo, self.release = gitpath.make_fixture(self.top / "git", "quince", "v1.0.0", ssh)
         self.owner = r.Authority(signers=[self.release["signer"]])
         self.folder, self.authority = self.generation(self.owner)
@@ -120,9 +122,12 @@ class InstalledReaderChecks(TestCase):
         old = self.select(recalled, self.authority, "undetected-replay")
         self.assertEqual(old.enroll(self.initial, r.START + 60)["kit"], 1)
         self.check(old, "replayed-checkout", r.START + 70)
+        shutil.copytree(old.home, self.top / "whole-state-backup")
         with self.assertRaisesRegex(ValueError, "authenticated kit update required"):
             self.select(self.folder, self.authority, "undetected-replay").checkout(
                 "v1.0.0", self.repo, self.top / "must-not-checkout", r.START + 80)
+        restored = self.select(recalled, self.authority, "whole-state-backup")
+        self.check(restored, "whole-state-replay", r.START + 90)
 
         file = self.folder / "public" / ("kit-" + next_policy["locations"][0]["file_id"])
         altered = file.read_bytes()[:-1] + b"!"
@@ -205,3 +210,18 @@ class InstalledReaderChecks(TestCase):
                                 r.START + 40, reconstruction=prior)
         self.assertEqual(result["revision"], 1)
         self.check(client, "reconstructed-checkout", r.START + 50)
+
+    def test_explicit_kit_suspicion_blocks_ordinary_and_same_generation_start(self):
+        client = self.select(self.folder, self.authority, "kit-suspicion")
+        client.mark_suspect(kit=True)
+        with self.assertRaisesRegex(ValueError, "independent recovery required"):
+            client.enroll(self.initial, r.START + 15)
+
+        active = self.select(self.folder, self.authority, "same-generation")
+        active.enroll(self.initial, r.START + 15)
+        saved = tufpath.floors(active.reader.cache(self.owner.profile))
+        active.mark_suspect(kit=True)
+        reconstruction = recovery.Reconstruction(c.encode(self.first), saved, r.START + 15, True)
+        with self.assertRaisesRegex(ValueError, "independent replacement kit authority"):
+            active.recover(self.authority.reference(), (), self.initial, r.START + 20,
+                           reconstruction=reconstruction)

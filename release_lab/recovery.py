@@ -116,6 +116,18 @@ def _reconstruct(profile, reconstruction, state, now):
     return previous
 
 
+def _require_independent_checker(reader, prior_pin, old, candidate, candidate_anchor, steps,
+                                 independent_checker):
+    suspicion = reader._suspicion(prior_pin)
+    c.require(suspicion is None or independent_checker is True, "independent recovery checker required")
+    if suspicion == "kit":
+        compromised = {entry["key"]["keyval"]["public"] for entry in old["kit"]}
+        final_authority = r._reserved(candidate) + list(
+            tufpath._pub_roles(tufpath.validate_anchor(candidate_anchor).signed))
+        c.require(steps and compromised.isdisjoint(final_authority),
+                  "independent replacement kit authority required")
+
+
 def recover(exchange, prior, steps, final, reply, introduction, peer, transport,
             objects, evidence, clock, *, final_history=(), reconstruction=None,
             independent_checker=False):
@@ -143,14 +155,8 @@ def recover(exchange, prior, steps, final, reply, introduction, peer, transport,
                   "wrong starting authority")
         if state is not None:
             c.require(state["pin"] == prior.pin, "stale recovery state")
-        suspicion = reader._suspicion(prior.pin)
-        c.require(suspicion is None or independent_checker is True, "independent recovery checker required")
-        if suspicion == "kit":
-            compromised = {entry["key"]["keyval"]["public"] for entry in old["kit"]}
-            final_authority = r._reserved(candidate) + list(
-                tufpath._pub_roles(tufpath.validate_anchor(final.anchor).signed))
-            c.require(steps and compromised.isdisjoint(final_authority),
-                      "independent replacement kit authority required")
+        _require_independent_checker(reader, prior.pin, old, candidate, final.anchor, steps,
+                                     independent_checker)
         c.require(steps is not None and len(steps) <= 16, "recovery chain length")
         cache = reader.cache(candidate)
         retired = []

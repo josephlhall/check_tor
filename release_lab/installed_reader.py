@@ -194,6 +194,8 @@ class InstalledReader:
         with self._session():
             with self.reader._locked():
                 self.reader._require_first_use()
+                c.require(self.reader._suspicion(self.authority.reference().pin) is None,
+                          "independent recovery required")
             verified = self._fresh(checkpoint, _clock(now, started))
             return self._run(verified, "enroll", now, started, checkpoint=asdict(checkpoint))
 
@@ -256,6 +258,10 @@ class InstalledReader:
                 else:
                     c.require(prior.pin == self.authority.reference().pin, "missing recovery transition")
                     recovery._reconstruct(old, reconstruction, state, now)
+                recovery._require_independent_checker(
+                    self.reader, prior.pin, old, self.profile, self.authority.anchor, steps,
+                    independent_checker=True,
+                )
             verified = self._fresh(checkpoint, _clock(now, started),
                                    transitions=tuple(step.checkpoint for step in steps))
             return self._run(verified, "recover", now, started, checkpoint=asdict(checkpoint),
