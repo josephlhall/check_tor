@@ -289,7 +289,12 @@ class Exchange:
 
 
 def activation_guard(reader, current, objects, evidence, clock, staged, earliest, *, active=None):
-    """Recheck the supervised decision after package and slot I/O."""
+    return guard_until(reader, current, objects, evidence, clock, _request(staged.request)["until"],
+                       earliest, active=active)
+
+
+def guard_until(reader, current, objects, evidence, clock, until, earliest, *, active=None):
+    """Recheck the selected decision after package and slot I/O."""
     from . import incidents
 
     def guard():
@@ -309,7 +314,7 @@ def activation_guard(reader, current, objects, evidence, clock, staged, earliest
                           "activation incident refusal")
             finally:
                 finished = reader._time(None, clock)
-        c.require(earliest <= finished < min(deadline, _request(staged.request)["until"]),
+        c.require(earliest <= finished < min(deadline, until),
                   "activation time changed")
         return finished
     return guard
@@ -327,7 +332,7 @@ def commit(exchange, staged, profile, anchor, objects, evidence, clock):
         finally:
             now = reader._time(None, clock)
         c.require(incidents_at_commit.allowed, "enrollment incident refusal")
-        reader._require_first_use()
+        reader._require_first_use(r.scope(profile)["profile"])
         cache = reader.cache(profile)
         try:
             current = decision(profile, anchor, objects(), now, cache)

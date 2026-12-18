@@ -1,4 +1,4 @@
-# Supervised installed reader
+# Installed reader
 
 This is an offline Candidate 02 rehearsal with synthetic peers and
 disposable Git repositories. The trusted controller is
@@ -6,27 +6,47 @@ disposable Git repositories. The trusted controller is
 discovery and the final instructions for actual readers remain separate
 qualification work.
 
-## First use and recovery
+## Public first use
 
 Prepare the trusted offline Python environment and verifier measurements using
 [the kit procedure](KITS.md). Provide the project, full profile digest, exact
 Git, metadata, stop and kit origins, and resolver endpoints through the
-recognized independent source. Its current checkpoint supplies the exact policy
-digest and revision, authenticated deadline, minimum kit revision, archive
-digest and URL, and reviewed checker ZIP digest. Keep these values independent
-of the public fixture and the candidate kit. A genuine but obsolete checkpoint
-cannot establish freshness.
+recognized independent source.
 
-The controller discovers numbered metadata at the independently introduced
-origin, checks the current signed policy against the checkpoint and checks the
-incident evidence. It fetches the exact B2 file ID, verifies the signed grant and
-checks the complete archive and the reviewed checker before it starts a child.
-The installed child uses a fresh supervision nonce. It reads the public
-decision again, matches the independent checkpoint supplied over a private pipe
-and finishes enrollment within the ten-minute request window. An interrupted
-operation requires a fresh request. The local fixture models the recognized
-peer with that pipe and uses independently supplied checkpoint values. It does
-not simulate a human conversation or authenticate a real identity.
+For a genuinely new reader, call `InstalledReader.enroll_public` with a
+`PublicIntroduction` from that same independent source. It pins minimum
+policy and kit revisions, the exact file-ID URL and full SHA-384 digests of
+the archive and checker. Verify these pins against authenticated metadata and
+the downloaded bytes before running the checker. Reject a substituted kit
+even when the advertised digest matches it. Renewing the same kit requires
+no introduction change. Refresh the introduction independently when pins
+change or the starting revision falls too far behind bounded discovery.
+
+The controller freezes the observed policy and deadline for this attempt.
+The installed child checks them again and rechecks policy and incidents
+before activation. Finish within ten minutes and before the earliest signed
+deadline. No operator reply or independent current policy is required.
+A missing successor can conceal a newer denial. Given an accurate clock,
+intact signing authority and no further approvals, an old authorization
+can be accepted for at most 216 hours from approval. This limit does not
+expire the executable or undo an installation. The publication gate still
+requires independent confirmation.
+
+A retry may reuse authenticated metadata cached for the same authority
+during preflight. Surviving kit slots, supervised exchange records,
+metadata from another authority or unresolved incidents from another
+authority rule out public first use. If the final guard refuses normally,
+the reader removes the new unselected slot so the attempt can be retried.
+An abrupt interruption can leave the slot and require supervised recovery.
+
+## Supervised enrollment and recovery
+
+The supervised comparison path (`enroll`) and recovery (`recover`) require
+an independently current `Checkpoint`. It binds the exact policy revision,
+digest and deadline as well as the kit pins. A genuine obsolete checkpoint
+cannot establish freshness. The fixture uses a private pipe and a fresh
+single-use challenge to model the recognized peer. It does not authenticate
+a real person. Never retry a failed recovery as public first use.
 
 If a loss or restoration is known, mark it in the reader and obtain an
 independent reconstruction including verified policy and TUF floors.
@@ -79,8 +99,8 @@ files when the current decision still authorizes them.
 
 A reader given a complete undetected rollback of its state
 and public view can still accept the older view while its signed approval is
-valid. The current independent checkpoint and retained refusal evidence cover
-distinct failure modes.
+valid. Supervised recovery still requires a current independent checkpoint even
+when public enrollment is available.
 
 The local supervision pipe carries up to 40 MiB of canonical JSON for the
 entire request, including up to 16 transitions and any additional archive

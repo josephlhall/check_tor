@@ -1,4 +1,4 @@
-"""End-to-end supervised operations with installed Python and synthetic local peers."""
+"""End-to-end reader operations with installed Python and synthetic local peers."""
 
 import os
 import shutil
@@ -11,7 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from . import contract as c
-from . import gitpath, kits, local_peer, native, numbered, recovery, tufpath
+from . import gitpath, incidents, kits, local_peer, native, numbered, recovery, tufpath
 from . import installed_reader as reader
 from . import records as r
 from .test_kits import fixture_package
@@ -111,6 +111,156 @@ class InstalledReaderChecks(TestCase):
                 operation()
             installed.assert_called_once()
 
+    def introduction(self):
+        return reader.PublicIntroduction(1, 1, self.initial.archive_sha384, self.initial.url,
+                                         self.initial.checker_sha384)
+
+    def test_public_replay_until_expiry_and_retained_denial(self):
+        intro = self.introduction()
+        recalled = self.top / "recalled"
+        shutil.copytree(self.folder, recalled)
+        denied = self.policy(self.owner, r.START + 3600, revision=2, prior=self.first,
+                             denied=("v1.0.0",))
+        self.publish(self.folder, self.owner, denied)
+        client = self.select(recalled, self.authority, "new")
+        self.assertEqual(client.enroll_public(intro, r.START + 4000)["revision"], 1)
+        self.assertFalse((client.reader.folder / "handoff-v2.json").exists())
+        self.check(client, "stale-but-valid", r.START + 4020)
+        current = self.select(self.folder, self.authority, "new")
+        with self.assertRaisesRegex(ValueError, "withdrawn version"):
+            current.checkout("v1.0.0", self.repo, self.top / "denied", r.START + 4030)
+        with self.assertRaisesRegex(ValueError, "independent recovery"):
+            client.enroll_public(intro, r.START + 4050)
+        with self.assertRaises(ValueError):
+            client.checkout("v1.0.0", self.repo, self.top / "replay", r.START + 4060)
+        with self.assertRaises(ValueError):
+            self.select(recalled, self.authority, "expired").enroll_public(
+                intro, self.initial.deadline)
+
+    def test_public_pins_and_floors_before_execution(self):
+        intro = self.introduction()
+        for changes in (dict(minimum_revision=2), dict(minimum_kit=2),
+                        dict(checker_sha384="0" * 96), dict(archive_sha384="0" * 96),
+                        dict(url=intro.url + "other")):
+            with self.subTest(changes=changes), patch.object(kits, "run_installed") as run:
+                client = self.select(self.folder, self.authority, "pins")
+                with self.assertRaises(ValueError):
+                    client.enroll_public(replace(intro, **changes), r.START + 20)
+                run.assert_not_called()
+        changed = self.policy(self.owner, r.START + 40, revision=2, prior=self.first, kit=2, minimum=2)
+        self.publish(self.folder, self.owner, changed)
+        with self.assertRaisesRegex(ValueError, "selection mismatch"):
+            client.enroll_public(intro, r.START + 50)
+        updated = self.checkpoint(self.folder, self.owner, changed, r.START + 60)
+        fresh = reader.PublicIntroduction(2, 2, updated.archive_sha384, updated.url, updated.checker_sha384)
+        self.assertEqual(client.enroll_public(fresh, r.START + 70)["kit"], 2)
+
+    def test_public_incidents_survive_restart_before_installation(self):
+        for path, value, message in (("dns-0", r.H(self.owner.stop).encode(), "pending incident hold"),
+                                     ("stop.json", self.owner.stop, "retired generation")):
+            signal = self.folder / "public" / path
+            signal.write_bytes(value)
+            for attempt in range(2):
+                client = self.select(self.folder, self.authority, path)
+                with self.assertRaisesRegex(ValueError, message):
+                    client.enroll_public(self.introduction(), r.START + 10 + attempt)
+                signal.unlink(missing_ok=True)
+                self.assertFalse(client.reader.file.exists())
+
+    def test_public_hold_then_stop_cannot_be_bypassed_with_a_new_profile(self):
+        client = self.select(self.folder, self.authority, "interrupted")
+        (self.folder / "public/dns-0").write_text(r.H(self.owner.stop))
+        with self.assertRaisesRegex(ValueError, "pending incident hold"):
+            client.enroll_public(self.introduction(), r.START + 10)
+        (self.folder / "public/stop.json").write_bytes(self.owner.stop)
+        with self.assertRaisesRegex(ValueError, "retired generation"):
+            client.enroll_public(self.introduction(), r.START + 15)
+        folder, authority = self.generation(r.Authority(generation=2))
+        replacement = self.select(folder, authority, "interrupted")
+        with self.assertRaisesRegex(ValueError, "prior incident requires independent recovery"):
+            replacement.enroll_public(self.introduction(), r.START + 20)
+
+    def test_interrupted_stop_journal_survives_reader_restart(self):
+        client = self.select(self.folder, self.authority, "journal-restart")
+        notice = self.folder / "public/stop.json"
+        notice.write_bytes(self.owner.stop)
+        with patch.object(incidents, "_candidate", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                client.enroll_public(self.introduction(), r.START + 10)
+        notice.unlink()
+
+        folder, authority = self.generation(r.Authority(generation=2))
+        replacement = self.select(folder, authority, "journal-restart")
+        with self.assertRaisesRegex(ValueError, "prior incident requires independent recovery"):
+            replacement.enroll_public(self.introduction(), r.START + 15)
+        restarted = self.select(self.folder, self.authority, "journal-restart")
+        with self.assertRaisesRegex(ValueError, "retired generation"):
+            restarted.enroll_public(self.introduction(), r.START + 20)
+        self.assertFalse(restarted.reader.file.exists())
+
+    def test_partial_loss_with_surviving_kit_requires_recovery(self):
+        client = self.select(self.folder, self.authority, "partial-loss")
+        client.enroll_public(self.introduction(), r.START + 10)
+        client.reader.file.unlink()
+        client.reader.enrolled.unlink()
+        shutil.rmtree(client.reader.cache(self.owner.profile))
+        with self.assertRaisesRegex(ValueError, "installed kit requires independent recovery"):
+            client.enroll_public(self.introduction(), r.START + 20)
+
+    def test_public_retry_accepts_empty_incident_records_and_same_authority_cache(self):
+        client = self.select(self.folder, self.authority, "public-retry")
+        dns = self.folder / "public/dns-0"
+        dns.write_text("offline")
+        with self.assertRaisesRegex(ValueError, "unavailable incident evidence"):
+            client.enroll_public(self.introduction(), r.START + 10)
+        dns.unlink()
+        self.assertTrue(client.reader.cache(self.owner.profile).is_dir())
+        foreign_pin = "a" * 64
+        (client.reader.folder / f"holds-{foreign_pin}").write_bytes(c.encode({}))
+        (client.reader.folder / f"stop-candidate-{foreign_pin}").write_bytes(c.encode({"notice": None}))
+        foreign_cache = client.reader.folder / f"tuf-v2-{foreign_pin}"
+        foreign_cache.mkdir()
+        with self.assertRaisesRegex(ValueError, "prior metadata requires independent recovery"):
+            client.enroll_public(self.introduction(), r.START + 20)
+        foreign_cache.rmdir()
+        self.assertEqual(client.enroll_public(self.introduction(), r.START + 30)["revision"], 1)
+
+    def test_public_enrollment_preserves_supervised_exchange_history(self):
+        client = self.select(self.folder, self.authority, "supervised-retry")
+        with self.assertRaisesRegex(ValueError, "observation time"):
+            _, verified = self.assets[self.authority.reference().pin, 1, 1]
+            client._run(verified, "enroll", r.START + 10, monotonic_ns() - 601_000_000_000,
+                        checkpoint=asdict(self.initial))
+        with self.assertRaisesRegex(ValueError, "supervised history requires independent recovery"):
+            client.enroll_public(self.introduction(), r.START + 620)
+        self.assertEqual(client.enroll(self.initial, r.START + 630)["revision"], 1)
+
+    def test_public_timeout_and_missing_incident_evidence(self):
+        client = self.select(self.folder, self.authority, "timeout")
+        _, verified = self.assets[self.authority.reference().pin, 1, 1]
+        with self.assertRaisesRegex(ValueError, "public enrollment expired"):
+            client._run(verified, "public", r.START + 10, monotonic_ns() - 600_000_000_000,
+                        selection=asdict(self.initial))
+        dns = self.folder / "public/dns-0"
+        dns.write_text("offline")
+        with self.assertRaisesRegex(ValueError, "unavailable incident evidence"):
+            client.enroll_public(self.introduction(), r.START + 620)
+        self.assertFalse(client.reader.file.exists())
+
+    def test_public_change_between_preflight_and_installed_reader(self):
+        client = self.select(self.folder, self.authority, "race")
+        run = client._run
+
+        def renew(*args, **kwargs):
+            new = self.policy(self.owner, r.START + 20, revision=2, prior=self.first)
+            self.publish(self.folder, self.owner, new)
+            return run(*args, **kwargs)
+
+        with patch.object(client, "_run", renew), self.assertRaisesRegex(ValueError, "selection mismatch"):
+            client.enroll_public(self.introduction(), r.START + 30)
+        self.assertFalse(client.reader.file.exists())
+        self.assertEqual(client.enroll_public(self.introduction(), r.START + 40)["revision"], 2)
+
     def test_current_kit_only_and_signed_file_id_repair(self):
         client = self.select(self.folder, self.authority, "original")
         with self.assertRaisesRegex(ValueError, "independent origin"):
@@ -159,6 +309,11 @@ class InstalledReaderChecks(TestCase):
         with self.assertRaisesRegex(ValueError, "checkpoint mismatch"):
             self.select(self.folder, self.authority, "substituted").enroll(
                 replace(current, archive_sha384=r.H(altered)), r.START + 90)
+        public = reader.PublicIntroduction(2, 2, r.H(altered), current.url, current.checker_sha384)
+        with patch.object(kits, "run_installed") as run, self.assertRaisesRegex(ValueError, "selection mismatch"):
+            self.select(self.folder, self.authority, "public-substitution").enroll_public(
+                public, r.START + 90)
+        run.assert_not_called()
         self.assertFalse((self.top / "must-not-checkout").exists())
 
     def test_interrupted_enrollment_begins_a_fresh_exchange(self):
@@ -398,11 +553,19 @@ upgrades.Reader.upgrade = interrupted
 
     def test_known_loss_needs_independent_reconstruction(self):
         client = self.select(self.folder, self.authority, "restoration")
-        client.enroll(self.initial, r.START + 15)
+        client.enroll_public(self.introduction(), r.START + 15)
         saved = tufpath.floors(client.reader.cache(self.owner.profile))
         client.reader.file.unlink()
         shutil.rmtree(client.reader.cache(self.owner.profile))
+        with self.assertRaisesRegex(ValueError, "independent recovery"):
+            client.enroll_public(self.introduction(), r.START + 20)
         client.mark_restored()
+        with self.assertRaisesRegex(ValueError, "independent recovery"):
+            client.enroll_public(self.introduction(), r.START + 22)
+        local = reader._Selection(**asdict(self.initial))
+        for untrusted in (self.introduction(), local):
+            with self.assertRaisesRegex(ValueError, "recovery checkpoint required"):
+                client.recover(self.authority.reference(), (), untrusted, r.START + 24)
         with self.assertRaisesRegex(ValueError, "independent recovery"):
             client.enroll(self.initial, r.START + 25)
         with self.assertRaisesRegex(ValueError, "independent reconstruction"):
@@ -416,6 +579,8 @@ upgrades.Reader.upgrade = interrupted
     def test_explicit_kit_suspicion_blocks_ordinary_and_same_generation_start(self):
         client = self.select(self.folder, self.authority, "kit-suspicion")
         client.mark_suspect(kit=True)
+        with self.assertRaisesRegex(ValueError, "independent recovery required"):
+            client.enroll_public(self.introduction(), r.START + 15)
         with self.assertRaisesRegex(ValueError, "independent recovery required"):
             client.enroll(self.initial, r.START + 15)
 

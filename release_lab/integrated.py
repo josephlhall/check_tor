@@ -368,14 +368,14 @@ class Generation:
         self.restart()
         return policy, step
 
-    def reader(self):
+    def reader(self, name="reader"):
         from .installed_reader import Authority, InstalledReader, Trust
 
         profile = self.profile
         trust = Trust(profile["project"], r.H(self.reference.profile), profile["git_origin"],
                       profile["metadata_origin"], profile["stop_origin"], profile["kit_origin"])
         authority = Authority(self.reference.profile, self.anchor, trust)
-        return InstalledReader(self.root / "reader", authority, self.folder, self.platform)
+        return InstalledReader(self.root / name, authority, self.folder, self.platform)
 
     def checkpoint(self, policy):
         from .installed_reader import Checkpoint
@@ -412,17 +412,26 @@ class Generation:
 
 
 def project_run(root, project, plan):
+    from .installed_reader import PublicIntroduction
+
     cases = {}
     old = Generation(root, project, 1, plan, r.START)
     first = old.release()
     reader = old.reader()
-    c.require(reader.enroll(old.checkpoint(first), r.START + 10)["revision"] == 1, "enrollment")
+
+    # Model a separately authenticated installation reference published once.
+    pins = old.checkpoint(first)
+    intro = PublicIntroduction(1, pins.minimum_kit, pins.archive_sha384, pins.url, pins.checker_sha384)
+    c.require(reader.enroll_public(intro, r.START + 10)["revision"] == 1, "public enrollment")
     selected = reader.checkout(V1, old.git.remote, root / "initial", r.START + 30)
     c.require(selected == first["releases"][0], "checkout mismatch")
     c.require(not old.tick(r.START + 60).alerts, "initial schedule")
-    cases["I01"] = "confirmed release and supervised checkout"
+    cases["I01"] = "confirmed release and public first use"
 
     second = old.guided_renewal(RENEW)
+    newcomer = old.reader("newcomer")
+    c.require(newcomer.enroll_public(intro, RENEW + 20)["revision"] == 2,
+              "quiet renewal required a new introduction")
     c.require(old.reader().checkout(V1, old.git.remote, root / "repeat", RENEW + 30) == selected,
               "repeat checkout mismatch")
     cases["I02"] = "pending until fresh receipt after delayed R2 and lost reply"
@@ -517,7 +526,7 @@ def project_run(root, project, plan):
                 scripted_reviews=dict(release=1, renewal=3, material_change=1, replacement=1),
                 renewal_comparison=dict(normal=renewal_measurement, exact_retry=old.guided_retry_measurement,
                                         confirmed_recheck=retry_measurement),
-                scripted_handoffs=2, retries=dict(renewal=old.resumes, stop=old.stop_calls - 1, replacement=1))
+                scripted_handoffs=1, retries=dict(renewal=old.resumes, stop=old.stop_calls - 1, replacement=1))
 
 
 def run(plan, *, exercise=project_run):

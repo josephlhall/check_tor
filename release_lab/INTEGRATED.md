@@ -31,8 +31,8 @@ temporary directory. Discard that rehearsal and restart with new identities.
 
 | Case | Expected outcome |
 | --- | --- |
-| I01 | A lost upload reply is reconciled. A fresh receipt precedes promotion. Supervised installation selects the exact signed checkout. |
-| I02 | One approval survives a delayed write, a controller restart and a lost receipt. The guided retry confirms the same reservation. |
+| I01 | A lost upload reply is reconciled. A fresh receipt precedes promotion. Public first use selects the exact signed checkout. |
+| I02 | One approval survives a delayed write, a controller restart and a lost receipt. The guided retry confirms the same reservation. A second new reader uses the unchanged introduction for R2. |
 | I03 | Hiding the second timestamp can conceal the third from a clean reader. An independent third-revision requirement reaches the denial directly. |
 | I04 | Installing the second kit and completing the delayed renewal cannot undo the third decision’s denial. |
 | I05 | A missed renewal and observation silence overlap a withdrawal. Disagreeing resolvers and incomplete reads withhold confirmation. After restart the observer and reader retain withdrawal through suppression and simulated delivery failures. |
@@ -79,7 +79,8 @@ contract](CANDIDATE-02.md), [publication procedure](NUMBERED-PUBLICATION.md),
   with a restarted guided retry and an exact recheck after confirmation.
   These phases encounter different existing history depths. The fixture
   simulates backoff without waiting the configured production intervals.
-  Reviews and handoffs count scripted operator decisions. Peak resident sizes
+  The two public enrollments need no handoff. The single scripted handoff
+  is for supervised recovery. Peak resident sizes
   are for the driver and the largest child reported by the OS.
 
 A public withdrawal can briefly satisfy the stop operator's readback while
@@ -95,7 +96,7 @@ availability and administrative separation.
 ## Before closing #99
 
 - [ ] Confirm independent human discovery and first-executable verification on clean supported platforms.
-- [ ] Record the public first-use decision. Retain an independently current checkpoint and supervised recovery until explicitly changed.
+- [x] Public first use accepts bounded replay with independently authenticated pins. Known loss, restoration or suspicion requires supervised recovery and a current independent checkpoint.
 - [ ] Qualify the actual administrative boundaries, including restoration, storage suppression and emergency access.
 - [ ] Verify signed observations from a second network through stale, conflicting, missing and suppressed answers and restart.
 - [ ] Observe real weekly timing, silence and overlapping alarms, including delivery and human receipt. Record the deployment decision and cleanup.

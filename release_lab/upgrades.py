@@ -123,10 +123,32 @@ class Reader:
         state["time"] = max(state["time"], self._time_floor())
         return state
 
-    def _require_first_use(self):
+    def _require_first_use(self, pin=None, *, public=False):
         require(self._load(allow_missing=True) is None and not self.restored.exists()
                 and not self.enrolled.exists(),
                 "existing reader requires independent recovery")
+        for marker in self.folder.iterdir():
+            name = marker.name
+            require(not name.startswith("suspect-v2-"), "independent recovery required")
+            require(not name.startswith("kits-v2-"), "installed kit requires independent recovery")
+            if public:
+                require(name not in ("handoff-v2.json", "handoff-challenges"),
+                        "supervised history requires independent recovery")
+            # A bare exchange request has no authority yet. Its commit checks
+            # the actual pin. Preserve the same-authority cache on preflight retry.
+            if pin is None:
+                continue
+            if name.startswith("tuf-v2-"):
+                require(name == f"tuf-v2-{pin}", "prior metadata requires independent recovery")
+            if name.startswith("stop-v2-"):
+                require(name == f"stop-v2-{pin}", "prior incident requires independent recovery")
+            if name.startswith("holds-") and name != f"holds-{pin}":
+                holds = r.c.decode(marker.read_bytes())
+                require(type(holds) is dict and not holds, "prior incident requires independent recovery")
+            if name.startswith("stop-candidate-") and name != f"stop-candidate-{pin}":
+                candidate = r.c.decode(marker.read_bytes())
+                fields(candidate, "notice")
+                require(candidate["notice"] is None, "prior incident requires independent recovery")
 
     def _commit(self, state):
         journal.save(self.file, state)
@@ -199,16 +221,29 @@ class Reader:
                 # Keep a damaged or interrupted slot out of the active selection.
                 installed["repair"] = secrets.token_hex(16)
                 slot = self._slot(profile, installed)
-        if not slot.exists():
+        new_slot = not slot.exists()
+        if new_slot:
             _write_slot(slot, files)
         _files_match(slot, installed["files"])
         state = {"format": 1, "pin": pin, "profile": profile, "anchor": anchor.hex(), "policy": policy,
                  "time": now, "deadline": deadline, "uncertain": False,
                  "installed": installed, "pending": None, "history": history}
         if final_guard is not None:
-            finished = final_guard()
-            integer(finished)
-            require(now <= finished < deadline, "activation deadline or clock regression")
+            try:
+                finished = final_guard()
+                integer(finished)
+                require(now <= finished < deadline, "activation deadline or clock regression")
+            except (OSError, ValueError):
+                # An orderly refusal can discard the slot created by this attempt.
+                # A slot left by a crash still signals prior installation work.
+                if new_slot:
+                    shutil.rmtree(slot)
+                    if not any(slot.parent.iterdir()):
+                        slot.parent.rmdir()
+                        _sync_directory(self.folder)
+                    else:
+                        _sync_directory(slot.parent)
+                raise
             state["time"] = finished
         state["floors"] = tufpath.floors(cache)
         with incidents.authorized(self.folder, profile):
