@@ -520,8 +520,8 @@ class Channel:
 
     def preflight(self, policy, now):
         def download(url):
-            raw = self.packages.get(url)
-            return enrollment.Download(url, 404 if raw is None else 200, raw)
+            c.require(url in self.packages, "kit unavailable at exact ID")
+            return enrollment.Download(url, 200, self.packages[url])
 
         for location in policy["locations"]:
             enrollment.download_package(self.profile, self.owner.anchor, policy,
