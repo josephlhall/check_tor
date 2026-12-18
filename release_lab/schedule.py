@@ -1,0 +1,79 @@
+"""Independent scheduled evaluation and bounded, content-free check signals."""
+
+from dataclasses import dataclass
+
+from . import channel, contract as c, observer, records, wire
+
+
+@dataclass(frozen=True)
+class Signal:
+    event: str
+    failed: bool
+    accepted: bool
+
+
+class Checks:
+    """One provider routes each event to both destinations. Never log its URLs."""
+
+    def __init__(self, endpoints, exchange):
+        c.require(set(endpoints) in ({"observation", "renewal", "withdrawal"}, {"pending"}),
+                  "separate observer and controller notification configuration")
+        for url in endpoints.values():
+            c.matches(url, r"https://[a-z0-9.-]+/[a-zA-Z0-9_-]{1,128}", "check URL")
+        c.require(len(set(endpoints.values())) == len(endpoints), "checks must be distinct")
+        self._urls = dict(endpoints)
+        self._exchange = exchange
+
+    def signal(self, event, failed):
+        url = self._urls[event] + ("/fail" if failed else "")
+        try:
+            reply = wire.send(self._exchange, wire.Request("POST", url, body=b""),
+                              timeout=4, max_bytes=256)
+            accepted = reply.status == 200 and reply.body.strip() == b"OK"
+        except (ValueError, OSError):
+            accepted = False
+        return Signal(event, failed, accepted)
+
+
+def report(monitor, result, checks):
+    """Run while holding the shared observation lock. Reassert on every tick."""
+    monitor.sample(result)
+    status = monitor.status(result.now)
+    flags = status.alerts
+    signals = [checks.signal("withdrawal", "withdrawal" in flags)]
+    # A completed but inconclusive evaluation is evidence of life only.
+    signals.append(checks.signal("observation", "clock-regressed" in flags))
+    problems = {"missed", "clock-regressed", "unverified", "urgent", "expired"}
+    opening, cutoff = observer._weekly_window(result.now)
+    if result.now < opening:
+        opening, cutoff = observer._weekly_window(opening - 2 * 86400)
+    if flags & problems or result.policy is None:
+        signals.append(checks.signal("renewal", True))
+    elif result.policy["approved"] >= opening:
+        signals.append(checks.signal("renewal", False))
+    elif result.now >= cutoff:
+        signals.append(checks.signal("renewal", True))
+    return status, tuple(signals)
+
+
+def pending(publisher, now, checks):
+    """Controller-side job. No publisher access is needed by the observer."""
+    try:
+        reservation = publisher.pending_status(now)
+    except (OSError, ValueError, RuntimeError):
+        return checks.signal("pending", True)
+    return checks.signal("pending", reservation is not None)
+
+
+def run(service, now, exchange=channel.https):
+    settings = records.decode((service.config / "notifications.json").read_bytes())
+    c.fields(settings, "start checks")
+    checks = Checks(settings["checks"], exchange)
+
+    def send(result):
+        monitor = observer.Monitor(service.home / "schedule.db", service.profile, settings["start"])
+        return report(monitor, result, checks)
+
+    status, signals = service.scheduled(now, send)
+    c.require(all(item.accepted for item in signals), "notification acceptance incomplete")
+    return status, signals

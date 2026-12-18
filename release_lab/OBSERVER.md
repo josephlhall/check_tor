@@ -45,3 +45,37 @@ The local_peer fixture launches a fixed child with private OS pipes. Its
 installer, public object directory and synthetic clock are test-driver inputs
 outside the challenge. This tests separate processes and request framing.
 It does not exercise an SSH server or prove administrative independence.
+
+## Scheduled alerts
+
+Invoke the same command with `scheduled` locally, without stdin. Both modes
+use the same private history. The scheduled job cannot return a receipt.
+Configure a protected `notifications.json` with UTC epoch `start` and `checks`
+mapping observation, renewal and withdrawal to three distinct private HTTPS
+ping URLs. Configure both email and Signal at the provider. Keep notification
+credentials out of the publisher and verifier packages. The controller has
+only the fourth check, pending. Run schedule.pending locally there after
+reservations and confirmations and on an independent timer. It queries the
+publisher journal and never attempts a promotion.
+
+* Expect observation heartbeats externally even when the signer is offline.
+  A completed check can show life while rejecting the approval. Missing
+  heartbeats require a timer outside the observer.
+* Evaluate Tuesday 08:00 through 10:00 America/New_York using the signed
+  approval time. At opening, withhold success for a prior approval. At
+  cutoff report failure until a current approval verifies. An inconclusive
+  result, clock regression, expiry or less than a day of remaining permission
+  (including exactly 24 hours) also triggers failure.
+* Withdrawal has its own signal even during an outstanding renewal alarm.
+  A scheduled check cannot clear a learned withdrawal. An unresolved or
+  unreadable publication independently fails the pending check. Arrange
+  external silence detection for the controller check too.
+
+Send empty POSTs to the check URL or its /fail suffix. Repeat current state
+on the next sample after any failure, including ambiguous timeouts. This can
+duplicate events. Delivery order is outside our control. A delayed success
+can temporarily change provider status until the next assertion. The local
+journal remains authoritative. Even a successful response proves only provider
+acceptance. The provider may silently drop a notification or lose both routes
+in one outage. Rehearse actual schedules, independent silence alarms, delayed
+delivery, device alerts and human acknowledgment before relying on the service.
