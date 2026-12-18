@@ -188,8 +188,9 @@ class _Store:
 def _upload(ticket, bucket, name, body):
     _check(ticket.get("bucketId") == bucket)
     url = ticket.get("uploadUrl")
+    # B2 can put routing information in a path suffix or directly in the query.
     _check(isinstance(url, str) and re.fullmatch(
-        r"https://pod-[a-z0-9-]+\.backblaze(?:b2)?\.com/b2api/v4/b2_upload_file(?:/[^#\s]*)?", url))
+        r"https://pod-[a-z0-9-]+\.backblaze(?:b2)?\.com/b2api/v4/b2_upload_file(?:[/?][^#\s]*)?", url))
     dest = urlsplit(url)
     token = ticket.get("authorizationToken")
     _check(isinstance(token, str) and token)

@@ -16,7 +16,9 @@ from . import history
 
 BUCKET = "a" * 24
 ROOT = "quince/g1/"
-URL = "https://pod-000-01.backblaze.com/b2api/v4/b2_upload_file/opaque?part=1"
+ORIGIN = "https://pod-000-01.backblaze.com"
+ENDPOINT = "/b2api/v4/b2_upload_file"
+URL = ORIGIN + ENDPOINT + "/opaque?part=1"
 
 
 def grant(role):
@@ -87,7 +89,7 @@ class NativeHistory(unittest.TestCase):
             self.reply = Reply(dict(bucketId=BUCKET, uploadUrl=self.url,
                                     authorizationToken="ticket-" + token))
         else:
-            self.assertEqual(path, "/b2api/v4/b2_upload_file/opaque?part=1")
+            self.assertEqual(ORIGIN + path, self.url)
             name = unquote(headers["X-Bz-File-Name"])
             self.assertEqual(token, "ticket-" + name.split("/")[2])
             self.assertEqual(headers["X-Bz-Content-Sha1"], sha1(body).hexdigest())
@@ -153,6 +155,12 @@ class NativeHistory(unittest.TestCase):
         with self.assertRaises(publication.Indeterminate):
             s.open().resume(R2)
 
+    def test_query_only_upload_ticket_preserves_request_target(self):
+        self.url = ORIGIN + ENDPOINT + "?cvt=opaque%2Fvalue&bucket=" + BUCKET
+        self.scenario.initial()
+        self.assertEqual(self.scenario.renew()["revision"], 2)
+        self.open("emergency").emergency("intent", b"withdraw")
+
     def test_lost_upload_response_blocks_before_signing_and_never_retries(self):
         self.drop = True
         with self.assertRaises(publication.Indeterminate):
@@ -200,11 +208,15 @@ class NativeHistory(unittest.TestCase):
             self.open("emergency").append(1, "claim", b"hello")
         self.assertTrue(all(token == "reader" for token, _ in self.calls))
 
-    def test_unexpected_upload_origin_does_not_receive_ticket(self):
-        self.url = URL.replace(".com/", ".com.invalid/")
-        with self.assertRaises(private.HistoryError):
-            self.open().append(1, "claim", b"hello")
-        self.assertFalse(any(token.startswith("ticket-") for token, _ in self.calls))
+    def test_unexpected_upload_destinations_do_not_receive_ticket(self):
+        for url in (URL.replace(".com/", ".com.invalid/"), URL.replace("https:", "http:"),
+                    ORIGIN + ENDPOINT + "_other?cvt=x", ORIGIN + ENDPOINT + "?cvt=x#fragment",
+                    ORIGIN + ENDPOINT + "?cvt=bad value"):
+            with self.subTest(url=url):
+                self.url = url
+                with self.assertRaises(private.HistoryError):
+                    self.open().append(1, "claim", b"hello")
+                self.assertFalse(any(token.startswith("ticket-") for token, _ in self.calls))
 
     def test_identity_and_missing_store_are_not_quiet(self):
         with patch.object(self, "reply", Reply(b"hidden", 404), create=True):
