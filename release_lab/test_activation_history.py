@@ -92,6 +92,20 @@ class ActivationHistoryTest(unittest.TestCase):
             self.open().activate(replacement)
         self.assertEqual([kind for kind, _ in self.events], ["intent", "send", "activation"])
 
+    def assert_withdrawal_requires_follow_up(self):
+        with self.assertRaisesRegex(Indeterminate, "public stop confirmed.*intent, activation.*independent follow-up"):
+            self.open().activate(self.notice)
+        self.assertEqual(self.visible, self.notice)
+        self.assertEqual([kind for kind, _ in self.events], ["intent", "send", "activation"])
+
+    def test_missing_private_store_still_allows_withdrawal(self):
+        self.history.store.exists = False
+        self.assert_withdrawal_requires_follow_up()
+
+    def test_uninitialized_private_store_still_allows_withdrawal(self):
+        self.history.store.initialization = None
+        self.assert_withdrawal_requires_follow_up()
+
     def test_pending_dns_is_retained_and_restart_does_not_resend_visible_bytes(self):
         self.dns_holds = False
         with self.assertRaisesRegex(Indeterminate,

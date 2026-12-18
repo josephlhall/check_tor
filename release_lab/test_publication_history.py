@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from . import numbered, private_history, publisher, records
 from . import publication as p
-from .test_numbered_publication import Interrupted, R2, Scenario
+from .test_numbered_publication import Interrupted, R2, START, Scenario
 
 
 class PrivatePublisher(unittest.TestCase):
@@ -18,6 +18,30 @@ class PrivatePublisher(unittest.TestCase):
         if start:
             s.initial()
         return s
+
+    def test_protected_publisher_refuses_legacy_seed(self):
+        s = self.scenario(start=False)
+        with self.assertRaisesRegex(p.PublicationError, "requires supervised reserve_replacement"):
+            s.open().seed(s.authority.policy(START), START)
+        self.assertFalse(s.history.store.versions)
+        self.assertFalse(s.sign_log)
+
+    def test_older_conflict_during_claim_stops_renewal_before_signing(self):
+        s = self.scenario()
+        store = s.history.store
+        write = store.write
+        signatures = list(s.sign_log)
+
+        def append(name, kind, body):
+            write(name, kind, body)
+            if kind == "claim":
+                store.upload(s.history.name(1, "batch"), b"conflicting")
+
+        with patch.object(store, "write", append):
+            with self.assertRaisesRegex(p.Indeterminate, "private history requires supervised recovery"):
+                s.renew()
+        self.assertEqual(s.sign_log, signatures)
+        self.assertIsNone(s.store.get(numbered.slot(2)))
 
     def test_no_downgrade_or_rebinding_on_restart(self):
         s = self.scenario()
