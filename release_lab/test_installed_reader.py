@@ -333,8 +333,11 @@ upgrades.Reader.upgrade = interrupted
         ])
         self.check(named, "reconciled-checkout", then + 40)
         output = self.top / "denied-after-reconciliation"
+        # Child verification charges elapsed monotonic time to the simulated
+        # clock. A checkout under emulation can take more than a second.
+        next_read = named.reader._load()["time"] + 1
         with self.assertRaisesRegex(ValueError, "withdrawn version"):
-            named.checkout("v2.0.0", self.repo, output, then + 41)
+            named.checkout("v2.0.0", self.repo, output, next_read)
         self.assertFalse(output.exists())
 
     def test_damaged_selected_slot_requires_independent_repair(self):
