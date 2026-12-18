@@ -112,6 +112,24 @@ class NativeHistory(unittest.TestCase):
         with self.assertRaises(publication.Indeterminate):
             self.scenario.initial()
 
+    def test_provider_cursor_need_not_identify_a_real_version(self):
+        archive = self.open()
+        expected = {}
+        for revision, kind in ((1, "claim"), (1, "batch"), (2, "claim")):
+            body = f"{revision}.{kind}".encode()
+            expected[revision, kind] = body
+            archive.append(revision, kind, body)
+
+        def between_records(prefix, page):
+            if page["nextFileName"] is not None:
+                page.update(nextFileName=prefix + "between", nextFileId="synthetic-position")
+
+        self.remote.after_page = between_records
+        archive.check(expected)
+        self.remote.upload(archive.name(1, "batch"), b"1.batch", action="hide")
+        with self.assertRaisesRegex(private.HistoryError, "non-upload"):
+            archive.check(expected)
+
     def test_role_confusion_and_excess_authority_rejected_locally(self):
         for change in (dict(buckets=None), dict(buckets=[dict(id="b" * 24)]),
                        dict(namePrefix=ROOT), dict(namePrefix=ROOT + "history"),

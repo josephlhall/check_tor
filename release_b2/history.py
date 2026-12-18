@@ -86,6 +86,7 @@ def open_history(scope, bucket_id, initialization_id, reader, writer, *, role, p
            and re.fullmatch(r"[0-9a-f]{24}", bucket_id) and isinstance(initialization_id, str)
            and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", initialization_id))
     history = History(None, scope, bucket_id, page_size=page_size)
+    _check(page_size < 1000)  # Leave room for the inclusive continuation row.
     root = history.initialization_name.rsplit("/", 1)[0] + "/"
     history.store = _Store(bucket_id, initialization_id, root, role, reader, writer)
     return history
@@ -127,13 +128,28 @@ class _Store:
 
     def list_versions(self, prefix, limit, *, start_file_name=None, start_file_id=None):
         _check(prefix in (self.root + "history/", self.root + "emergency/"))
-        params = dict(bucketId=self.bucket, prefix=prefix, maxFileCount=limit)
+        # B2's continuation can be a position between versions. Request one
+        # extra actual row and resume inclusively at that exact name and ID.
+        # Emergency reads always start fresh and need only the first entry.
+        history = prefix == self.root + "history/"
+        count = limit + 1 if history else limit
+        params = dict(bucketId=self.bucket, prefix=prefix, maxFileCount=count)
         if start_file_name is not None:
             _check(start_file_name.startswith(prefix) and start_file_id)
             params.update(startFileName=start_file_name, startFileId=start_file_id)
         page = _request(self.api, _API + "list_file_versions", self.reader, data=params)
-        _check(type(page.get("files")) is list and all(
-            type(row) is dict and row.get("bucketId") == self.bucket for row in page["files"]))
+        rows = page.get("files")
+        _check(type(rows) is list and len(rows) <= count and all(
+            type(row) is dict and row.get("bucketId") == self.bucket for row in rows))
+        if history:
+            _check("nextFileName" in page and "nextFileId" in page)
+            cursor = page["nextFileName"], page["nextFileId"]
+            _check(cursor == (None, None) or
+                   (len(rows) == count and all(isinstance(v, str) and v for v in cursor)))
+            if len(rows) == count:
+                extra = rows[-1]
+                _check(extra.get("fileName") and extra.get("fileId"))
+                return dict(files=rows[:-1], nextFileName=extra["fileName"], nextFileId=extra["fileId"])
         return page
 
     def write(self, name, kind, body):
