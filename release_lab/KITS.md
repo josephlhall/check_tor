@@ -115,8 +115,8 @@ These checks authenticate executable bytes against the introduction. Freshness
 still depends on independently obtaining the current introduction and enforcing
 the reader's current authenticated policy and incident checks. A completely
 replayed introduction can still match old signed bytes on a clean reader.
-Use the supervised enrollment and recovery flow for policy activation,
-withdrawals and rollback history.
+Use the [installed reader](INSTALLED-READER.md) for public first use.
+Known loss, restoration or suspicion requires supervised recovery.
 
 ## Test evidence
 

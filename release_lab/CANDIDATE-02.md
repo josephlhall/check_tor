@@ -267,9 +267,10 @@ release review, two quiet approvals and two kit reviews. Each quiet approval
 signs targets, snapshot and timestamp with two keys per role. Six signatures
 do not tell us how many key unlocks a maintainer will face.
 
-Count the supervised requests separately. First use and recovery each need
-a fresh exchange per reader. Compatible updates and quiet approvals need no
-new introductions. In the larger cohort two of twenty recovery handoffs reach
+In this baseline, first use and recovery each need a fresh exchange per
+reader. The [integrated rehearsal](INTEGRATED.md) keeps supervision for
+recovery and exercises public first use separately. In the baseline, compatible
+updates and quiet approvals need no new introductions. In the larger cohort two of twenty recovery handoffs reach
 their individual ten-minute deadlines. The other eighteen finish, then the
 two retry with fresh challenges. Each reader verifies the replacement.
 
@@ -310,5 +311,7 @@ based solely on a storage hint.
 A stale negative at an interior slot hides the entire suffix. Even an
 authentic earlier approval may then be accepted until its effective expiry.
 A returning reader that already knows the later version requires it directly.
-A fresh reader needs the independent current checkpoint for that protection.
+A fresh reader would need an independent current checkpoint for that protection.
+[Public first use](INSTALLED-READER.md) accepts this bounded replay risk.
+Its independent introduction sets a floor and pins the executable.
 A direct 404 cannot prove global freshness or settlement.

@@ -1,4 +1,4 @@
-"""Supervised Candidate 02 reader using installed code and local synthetic sources."""
+"""Candidate 02 reader using installed code and local synthetic sources."""
 
 import fcntl
 import os
@@ -59,8 +59,8 @@ class Authority:
 
 
 @dataclass(frozen=True)
-class Checkpoint:
-    """Independent current observation and the first executable it permits."""
+class _Selection:
+    """Exact decision and executable pins for one installation attempt."""
 
     revision: int
     policy_sha384: str
@@ -84,9 +84,34 @@ class Checkpoint:
                    asset["sha384"], url)
                   == (self.revision, self.policy_sha384, self.deadline, self.archive_sha384, self.url)
                   and grant["revision"] >= self.minimum_kit and clock < current.deadline,
-                  "independent current checkpoint mismatch")
+                  "independent current checkpoint mismatch" if isinstance(self, Checkpoint)
+                  else "public enrollment selection mismatch")
         return enrollment.Introduction(self.url, r.H(c.encode(current.profile)), self.archive_sha384)
 
+
+@dataclass(frozen=True)
+class Checkpoint(_Selection):
+    """Independent current observation required for supervised operations."""
+
+
+@dataclass(frozen=True)
+class PublicIntroduction:
+    """Stable pins from the independent source. Authority supplies project and origins."""
+
+    minimum_revision: int
+    minimum_kit: int
+    archive_sha384: str
+    url: str
+    checker_sha384: str
+
+    def select(self, current):
+        c.integer(self.minimum_revision)
+        c.require(current.policy["revision"] >= self.minimum_revision, "below introduction floor")
+        # Freeze this observation across the process boundary. This comparison
+        # catches a changing view, but cannot prove a newer decision is absent.
+        return _Selection(current.policy["revision"], r.H(c.encode(current.policy)),
+                          current.deadline, self.minimum_kit, self.archive_sha384,
+                          self.url, self.checker_sha384)
 
 
 class _Channels:
@@ -190,27 +215,50 @@ class InstalledReader:
             try:
                 current = enrollment.decision(self.profile, self.authority.anchor, channel.objects,
                                               clock(), Path(root), transitions=transitions)
-                intro = checkpoint.confirm(current, self.platform, clock())
-                download = channel.native.download(intro.url)
-                verified = kits.verify_archive(
-                    download.raw, self.authority.profile_raw, self.authority.anchor,
-                    c.encode(current.policy["kit"]),
-                    kits.Introduction(self.reader.project, self.platform, intro.authority,
-                                      intro.package, checkpoint.minimum_kit),
-                )
-                c.require(r.H(verified.files["checker"]) == checkpoint.checker_sha384,
-                          "independent checker pin mismatch")
-                return verified
+                return self._verify_kit(channel, checkpoint, current, clock)
             finally:
                 self.reader._incident(self.profile, channel.source(self.platform))
 
+    def _verify_kit(self, channel, checkpoint, current, clock):
+        intro = checkpoint.confirm(current, self.platform, clock())
+        download = channel.native.download(intro.url)
+        verified = kits.verify_archive(
+            download.raw, self.authority.profile_raw, self.authority.anchor,
+            c.encode(current.policy["kit"]),
+            kits.Introduction(self.reader.project, self.platform, intro.authority,
+                              intro.package, checkpoint.minimum_kit),
+        )
+        c.require(r.H(verified.files["checker"]) == checkpoint.checker_sha384,
+                  "independent checker pin mismatch")
+        return verified
+
+    def enroll_public(self, introduction, now):
+        """Only a new reader may use a stable introduction instead of a live handoff."""
+        c.require(type(introduction) is PublicIntroduction, "public introduction required")
+        started = monotonic_ns()
+        clock = _clock(now, started)
+        with self._session():
+            with self.reader._locked():
+                self.reader._require_first_use(self.authority.reference().pin, public=True)
+                channel = _Channels(self.authority, self.public_folder, introduction.minimum_revision)
+                try:
+                    current = enrollment.decision(
+                        self.profile, self.authority.anchor, channel.objects,
+                        self.reader._time(None, clock), self.reader.cache(self.profile))
+                    selected = introduction.select(current)
+                    verified = self._verify_kit(channel, selected, current, clock)
+                finally:
+                    self.reader._incident(self.profile, channel.source(self.platform))
+                c.require(self.reader._time(None, clock) < min(now + 600, current.deadline),
+                          "public enrollment expired")
+            return self._run(verified, "public", now, started, selection=asdict(selected))
+
     def enroll(self, checkpoint, now):
+        c.require(type(checkpoint) is Checkpoint, "independent enrollment checkpoint required")
         started = monotonic_ns()
         with self._session():
             with self.reader._locked():
-                self.reader._require_first_use()
-                c.require(self.reader._suspicion(self.authority.reference().pin) is None,
-                          "independent recovery required")
+                self.reader._require_first_use(self.authority.reference().pin)
             verified = self._fresh(checkpoint, _clock(now, started))
             return self._run(verified, "enroll", now, started, checkpoint=asdict(checkpoint))
 
@@ -259,6 +307,7 @@ class InstalledReader:
 
     def recover(self, prior, steps, checkpoint, now, *, final_history=(), reconstruction=None):
         started = monotonic_ns()
+        c.require(type(checkpoint) is Checkpoint, "independent recovery checkpoint required")
         steps = tuple(steps)
         c.require(len(steps) <= 16, "recovery chain length")
         with self._session():
@@ -285,6 +334,29 @@ class InstalledReader:
                              reconstruction=_reconstruction(reconstruction))
 
 
+def _activate_public(reader, channel, platform, selection, clock, until):
+    """Recheck the parent's selection without asserting an independent observation."""
+    profile, anchor = channel.profile, channel.anchor
+    source = channel.source(platform)
+    with reader._locked():
+        reader._require_first_use(r.scope(profile)["profile"], public=True)
+        cache = reader.cache(profile)
+        try:
+            now = reader._time(None, clock)
+            c.require(now < until, "public enrollment expired")
+            current = enrollment.decision(profile, anchor, channel.objects, now, cache)
+            selection.confirm(current, platform, clock())
+            files = enrollment.download_package(profile, anchor, current.policy, platform, source.package)
+        finally:
+            reader._incident(profile, source)
+        finished = reader._time(None, clock)
+        c.require(finished < until, "public enrollment expired")
+        guard = enrollment.guard_until(reader, current, source.metadata, source.incident_evidence,
+                                       clock, until, finished)
+        return reader._activate(profile, anchor, current.policy, platform, files, current.deadline,
+                                finished, cache, final_guard=guard)
+
+
 def _serve(request):
     method, params = request["method"], request["parameters"]
     clock = _clock(request["now"], request["started"])
@@ -295,6 +367,11 @@ def _serve(request):
     platform = request["platform"]
     parent = Path(request["public_folder"])
     reader = upgrades.Reader(Path(request["home"]), authority.trust.project)
+    if method == "public":
+        selection = _Selection(**params["selection"])
+        channel = _Channels(authority, parent, selection.revision)
+        return _summary(_activate_public(reader, channel, platform, selection, clock,
+                                         request["now"] + 600))
     checkpoint = Checkpoint(**params["checkpoint"]) if method in ("enroll", "recover") else None
     channel = _Channels(authority, parent, checkpoint.revision if checkpoint else 1)
     profile, anchor = channel.profile, authority.anchor
@@ -334,6 +411,10 @@ def _serve(request):
             reconstruction=_reconstruction_from(params["reconstruction"]),
             independent_checker=True,
         )
+    return _summary(result)
+
+
+def _summary(result):
     return r.scope(result["profile"]) | {
         "revision": result["policy"]["revision"],
         "kit": result["installed"]["grant"]["body"]["revision"],

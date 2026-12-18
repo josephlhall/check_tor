@@ -75,6 +75,15 @@ class EnrollmentTests(TestCase):
         with self.assertRaises(ValueError):
             self.exchange.request("enroll", r.PLATFORM, self.now)
 
+    def test_commit_requires_resolution_of_prior_incident(self):
+        staged = self.stage(*self.offer())
+        prior = r.Authority()
+        pin = r.scope(prior.profile)["profile"]
+        (self.reader.folder / f"stop-candidate-{pin}").write_bytes(c.encode({"notice": prior.stop.hex()}))
+        with self.assertRaisesRegex(ValueError, "prior incident requires independent recovery"):
+            self.commit(staged)
+        self.assertFalse(self.reader.file.exists())
+
     def test_scope_request_window_restart_and_commit_checks(self):
         current, reply, introduction = self.offer()
         with self.assertRaisesRegex(ValueError, "unrecognized peer"):
@@ -131,6 +140,24 @@ class EnrollmentTests(TestCase):
                      lambda: incidents.normal(self.authority.profile), lambda: self.now)
         self.assertFalse(self.reader.file.exists())
         self.commit(self.stage(*self.offer(later)), policy=later)
+
+    def test_interrupted_final_check_preserves_evidence_of_installation(self):
+        staged = self.stage(*self.offer())
+        objects = iter((self.authority.publish(self.policy),))
+
+        def read():
+            try:
+                return next(objects)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+
+        with self.assertRaises(KeyboardInterrupt):
+            e.commit(self.exchange, staged, self.authority.profile, self.authority.anchor,
+                     read, lambda: incidents.normal(self.authority.profile), lambda: self.now)
+        self.assertFalse(self.reader.file.exists())
+        self.assertTrue(list(self.reader.folder.glob("kits-v2-*/kit-*")))
+        with self.assertRaisesRegex(ValueError, "installed kit requires independent recovery"):
+            self.offer()
 
     def test_withdrawal_during_failed_metadata_is_retained(self):
         staged = self.stage(*self.offer())
