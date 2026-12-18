@@ -104,9 +104,10 @@ class Scenario:
             self.next_fault = None
         return logical
 
-    def open(self, observe=None, *, watch=None):
+    def open(self, observe=None, *, watch=None, settlement=None):
         gate = observer.Gate(self.home / "gate.db", self.profile, self.peer)
-        mode = p.NumberedPublication(self.store, self.store, p.Continuity(watch or self.witness_path))
+        mode = p.NumberedPublication(self.store, self.store, p.Continuity(watch or self.witness_path),
+                                     settlement=settlement)
         return p.Publisher(self.publisher_path, self.profile, self.authority.anchor,
                            None, self.sign, gate, observe or self.observe,
                            lambda: self.evidence, preflight=lambda policy, now: True, numbered=mode)
@@ -265,9 +266,17 @@ class NumberedPublisherTests(unittest.TestCase):
             return p.HistoricalEvidence(policy, archived, s.store._objects.copy(), outstanding)
         with self.assertRaisesRegex(p.StalledReservation, "unresolved writes"):
             pub.reconcile(time, lambda: history(None))
-        recovered = pub.reconcile(time, lambda: history(()))
+        with self.assertRaisesRegex(p.StalledReservation, "unresolved writes"):
+            pub.reconcile(time, lambda: history(()))
+        checked = []
+        def provider_settlement(names):
+            checked.append(set(names))
+            return ()
+        reconciler = s.open(settlement=provider_settlement)
+        recovered = reconciler.reconcile(time, lambda: history(()))
         self.assertEqual(c.encode(recovered), policy)
-        self.assertIsNone(pub.active(time))
+        self.assertEqual(checked, [set(archived)])
+        self.assertIsNone(reconciler.active(time))
         self.assertEqual(len(s.store.sends), count)
 
     def test_lost_receipt_retries_fresh_challenge_without_new_signatures_or_writes(self):

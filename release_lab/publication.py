@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -146,6 +147,7 @@ class NumberedPublication:
     reader: object
     writer: object
     continuity: Continuity
+    settlement: Callable[[tuple[str, ...]], tuple[str, ...] | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -870,8 +872,12 @@ class Publisher:
                         or type(evidence.public_objects) is not dict):
                     raise Indeterminate("missing or mismatched independent archive")
                 batch = self._batch(db, revision)
-                if evidence.outstanding != () or (self.numbered is None
-                        and any(self.store.in_flight(name) for name in batch)):
+                if self.numbered is None:
+                    settled = not any(self.store.in_flight(name) for name in batch)
+                else:
+                    settlement = self.numbered.settlement
+                    settled = settlement is not None and settlement(tuple(sorted(batch))) == ()
+                if evidence.outstanding != () or not settled:
                     raise Indeterminate("historical publication has unresolved writes")
                 if any(evidence.archived_objects.get(name) != body or
                        evidence.public_objects.get(name) != body for name, body in batch.items()):

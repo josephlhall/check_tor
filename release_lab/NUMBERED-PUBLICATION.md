@@ -14,8 +14,10 @@ establishes what was available for verification, while provider settlement
 requires separate affirmative evidence. Shared-name publication still uses its
 existing settlement checks. An expired reservation blocks live publication.
 Independent historical reconciliation requires the exact archive, matching
-public objects and affirmative settlement. Historical reconciliation never
-reinstates an expired approval.
+public objects and affirmative settlement from an independently configured
+provider boundary. The Native adapter supplies no such settlement proof, so its
+expired reservations remain blocked. Historical reconciliation never reinstates
+an expired approval.
 
 ## Restart and restoration
 
