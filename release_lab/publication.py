@@ -5,11 +5,12 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import contract as c, incidents, journal, numbered as numbered_records, records
+from .private_history import History, HistoryError, Unavailable
 from .publisher import (
     TIMESTAMP, CIResult, EmergencyStop, Indeterminate, MemoryStore, PublicationError,
     Renewal, Review, _serialized, _stop_signal, reviewed_tag,
@@ -152,6 +153,7 @@ class NumberedPublication:
     writer: object
     continuity: Continuity
     settlement: Callable[[tuple[str, ...]], tuple[str, ...] | None] | None = None
+    history: History | None = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -195,6 +197,90 @@ class Publisher:
             db.execute("CREATE TABLE IF NOT EXISTS batch (revision INT, name TEXT, contents BLOB, "
                        "PRIMARY KEY (revision, name))")
             self._check_continuity(db, report=True)
+            self._history = numbered.history if numbered is not None else None
+            self.history_id = self._history.identity if self._history is not None else None
+            if self._history is not None and (not self.history_id or self._history.scope != self.scope):
+                raise Indeterminate("private history scope mismatch")
+            self._pin_history(db)
+            if numbered is not None:
+                with _serialized(numbered.continuity.path) as witness:
+                    self._pin_history(witness)
+
+    @property
+    def history(self):
+        current = self.numbered.history if self.numbered is not None else None
+        if current is not self._history:
+            raise Indeterminate("private history configuration changed")
+        return current
+
+    def _pin_history(self, db):
+        # Pin even the legacy fixture mode. Reopening a protected journal
+        # without its adapter must never turn off enforcement.
+        db.execute("CREATE TABLE IF NOT EXISTS history_pin (id INT PRIMARY KEY CHECK (id=1), store TEXT)")
+        db.execute("INSERT OR IGNORE INTO history_pin VALUES (1, ?)", (self.history_id,))
+        if db.execute("SELECT store FROM history_pin WHERE id=1").fetchone() != (self.history_id,):
+            raise Indeterminate("private history configuration changed")
+
+    def _private(self, method, *args):
+        try:
+            if self.history.scope != self.scope or self.history.identity != self.history_id:
+                raise HistoryError("changed identity")
+            method(*args)
+        except Unavailable as exc:
+            raise Indeterminate("private history unavailable") from exc
+        except HistoryError as exc:
+            # This survives rollback of the publication transaction. A
+            # subsequent empty emergency listing cannot clear an incident.
+            self.numbered.continuity.mark_restored(self.profile)
+            raise Indeterminate("private history requires supervised recovery") from exc
+
+    def _quiet(self):
+        if self.history is not None:
+            self._private(self.history.quiet)
+
+    def _claim(self, review):
+        return c.encode(dict(scope=self.scope, revision=review["revision"],
+                             previous=review["previous_policy"], operation=review["operation"],
+                             intent=records.H(c.encode(review))))
+
+    def _manifest(self, db, revision, raw, claim):
+        parts = self._batch(db, revision)
+        return c.encode(dict(claim=records.H(claim), policy=records.H(raw),
+                             objects={name: records.H(body) for name, body in parts.items()}))
+
+    def _compare_history(self, db, extra=None):
+        if self.history is None:
+            return
+        expected = {}
+        for revision, raw, review in db.execute("SELECT revision, policy, review FROM decisions"):
+            summary = c.decode(review)
+            if summary["operation"] == "release":
+                # The approved preview precedes tag creation. Reconstruct
+                # that preview, not the later summary containing the tag.
+                summary = self._release_preview(SimpleNamespace(**summary["release_review"]),
+                                                c.decode(raw), summary["deadline"])
+            claim = self._claim(summary)
+            expected[revision, "claim"] = claim
+            expected[revision, "batch"] = self._manifest(db, revision, raw, claim)
+        if extra is not None:
+            revision, claim = extra
+            expected[revision, "claim"] = claim
+        self._private(self.history.check, expected)
+
+    def _reserve_claim(self, db, review):
+        if self.history is not None:
+            revision, claim = review["revision"], self._claim(review)
+            self._private(self.history.append, revision, "claim", claim)
+            self._compare_history(db, (revision, claim))
+
+    def _record_batch(self, revision, raw, review):
+        # Publish the digest only after SQLite has committed the exact
+        # signed bytes. Failure leaves a pending archive, never a new signing.
+        if self.history is not None:
+            with _serialized(self.path) as db:
+                self._check_continuity(db)
+                body = self._manifest(db, revision, raw, self._claim(review))
+                self._private(self.history.append, revision, "batch", body)
 
     def _fingerprint(self, db):
         row = db.execute("SELECT revision, policy, release, deadline, status, review, observation "
@@ -378,6 +464,7 @@ class Publisher:
 
     def _predecessor(self, db, now, *, release=False):
         self._check_continuity(db)
+        self._compare_history(db)
         pending = self._row(db, _PENDING)
         if pending is not None:
             if now >= pending[3]:
@@ -398,15 +485,20 @@ class Publisher:
             return None
         return saved
 
-    def _release_tag(self, review, ci, git, now, entries, intent):
+    def _release_tag(self, db, review, ci, git, now, policy, preview, intent):
         def sign(commit):
             # reviewed_tag has checked the reviewed identities and CI before
-            # invoking the adapter. Journal first so failed signing is retryable.
+            # invoking the adapter. Never spend a reservation on rejected CI.
+            self._reserve_claim(db, preview)
             journal.save(self.intent_log, intent)
+            if self.history is not None:
+                self._check_running()
+                self._quiet()
+                self._check_window(now, policy, preview["deadline"])
             return git.sign(commit)
 
         return reviewed_tag(self.profile, review, ci, None if git is None else
-                            SimpleNamespace(sign=sign), now, entries)
+                            SimpleNamespace(sign=sign), now, policy["releases"])
 
     def _check_release_intent(self, db, preview):
         intent = {key: preview[key] for key in ("scope", "previous_policy", "revision",
@@ -521,10 +613,16 @@ class Publisher:
             summary = self._summary(db, policy, None, deadline, "replacement")
             summary.update(authority_changed=True, checkpoint=c.digest(step.checkpoint),
                            commit=entry["commit"], jobs=sorted(ci.successful_jobs))
+            self._compare_history(db)
+            self._reserve_claim(db, summary)
+            self._check_window(self._start(now), policy, deadline)
             self._save(db, policy, raw, batch, deadline, _PENDING, entry, summary)
+        self._record_batch(1, raw, summary)
 
     def seed(self, policy, now):
         """Record a replacement first decision from independent recovery evidence."""
+        if self.history is not None:
+            raise PublicationError("private history requires supervised reserve_replacement")
         with _serialized(self.path) as db:
             now = self._start(now)
             self._check_continuity(db)
@@ -620,7 +718,7 @@ class Publisher:
                     self._check_historical_drafts(db, policy["denied"])
                     self._check_running()
                     self._check_window(now, policy, expected_deadline)
-                    entry = self._release_tag(review, ci, git, now, policy["releases"], intent)
+                    entry = self._release_tag(db, review, ci, git, now, policy, expected, intent)
                     policy["releases"].append(entry)
                 else:
                     expected = self._summary(db, policy, previous, expected_deadline, operation)
@@ -644,6 +742,13 @@ class Publisher:
                 git.verify(entry, "local")
             self._check_running()
             self._check_window(now, policy, expected_deadline)
+            if operation != "release":
+                expected = self._summary(db, policy, previous, expected_deadline, operation)
+                self._reserve_claim(db, expected)
+            if self.history is not None:
+                self._check_running()
+                self._quiet()
+                self._check_window(now, policy, expected_deadline)
             contents = self.sign_policy(records.decode(raw, 512000))
             if set(contents) != self._names(revision, raw) or any(
                     type(body) is not bytes or not body for body in contents.values()):
@@ -659,6 +764,7 @@ class Publisher:
                                                  ci_project=ci.project, ci_commit=ci.commit,
                                                  successful_jobs=sorted(ci.successful_jobs))
             self._save(db, policy, raw, contents, deadline, _PENDING, entry, summary)
+        self._record_batch(revision, raw, expected)
 
     def release(self, approval: Approval, ci: CIResult, git, now, *, kit=None, locations=None):
         if type(approval) is not Approval:
@@ -720,7 +826,7 @@ class Publisher:
         except (OSError, ValueError):
             raise RetryablePublication(f"anonymous read unavailable for {name}") from None
         if current is None:
-            guard()
+            guard(visible=name.endswith(".timestamp.json"))
             try:
                 self.numbered.writer.put(name, body)
             except (OSError, ValueError):
@@ -774,7 +880,7 @@ class Publisher:
             journal.save(self.promotion_log, dict(scope=self.scope, revision=revision,
                                                   entry=c.digest(c.encode(entry)),
                                                   receipt=c.digest(c.encode(receipt))))
-            guard()
+            guard(visible=True)
             try:
                 git.publish(entry)
             except OSError:
@@ -789,6 +895,7 @@ class Publisher:
         with _serialized(self.path) as db:
             now = self._start(now)
             self._check_continuity(db)
+            self._compare_history(db)
             pending = self._row(db, _PENDING)
             if expected is not None:
                 current = pending if pending is not None else self._row(db, _CONFIRMED)
@@ -806,9 +913,13 @@ class Publisher:
 
             receipt_until = None
 
-            def guard():
+            def guard(*, visible=False):
                 checked = self._start(now)
                 self._check_continuity(db)
+                if visible:
+                    # Start at the emergency prefix after all potentially slow
+                    # external reads. Resample time before using their result.
+                    self._quiet()
                 if self.numbered is not None:
                     # The incident reads and continuity lock can consume the
                     # rest of an approval or challenge before a mutation.
@@ -892,7 +1003,7 @@ class Publisher:
                     git.verify(entry, "post")
                 else:
                     self._promote_numbered_git(git, entry, revision, receipt, guard)
-            guard()
+            guard(visible=True)
             before = self._fingerprint(db) if self.numbered is not None else None
             db.execute("UPDATE decisions SET status=?, observation=? WHERE revision=?",
                        (_CONFIRMED, c.encode(receipt), revision))
@@ -904,6 +1015,7 @@ class Publisher:
         with _serialized(self.path) as db:
             now = self._start(now)
             self._check_continuity(db)
+            self._compare_history(db)
             pending = self._row(db, _PENDING)
             if pending is None:
                 head = self._row(db, _CONFIRMED)
@@ -941,6 +1053,7 @@ class Publisher:
                 if self._fetch(raw, archive, policy["approved"], previous) != deadline:
                     raise Indeterminate("historical deadline mismatch")
                 self._check_running()
+                self._quiet()
                 before = self._fingerprint(db) if self.numbered is not None else None
                 db.execute("UPDATE decisions SET status=? WHERE revision=?", (_HISTORY, revision))
                 self._advance_continuity(db, before)

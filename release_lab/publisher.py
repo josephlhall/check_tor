@@ -13,13 +13,18 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha384
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from . import incidents, journal
 from .contract import VERSION, digest, encode, validate_policy
+
+if TYPE_CHECKING:
+    # The staged read-only observer imports our journal helpers without
+    # carrying the publisher's private storage implementation.
+    from . import private_history
 
 TIMESTAMP = "timestamp.json"
 _METADATA_NAME = re.compile(r"(?:[1-9][0-9]*\.(?:snapshot|targets)\.json|[0-9a-f]{64}\.policy)\Z")
@@ -233,6 +238,7 @@ class NumberedStop:
     read_dns: Callable[[], tuple]
     continuity: object
     peers: tuple[str, str] = incidents.PEERS
+    history: private_history.History | None = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -295,39 +301,69 @@ class EmergencyStop:
         return self._status(notice)
 
     def _activate_numbered(self, notice):
-        before = self._status(notice)
-        if before.storage in ("invalid", "conflict"):
-            raise PublicationError("conflicting public stop notice")
-        if before.storage != "valid":
-            # Only the independently signed and locally latched bytes can be
-            # sent. Another copy of those bytes may already be in flight.
-            try:
-                self.numbered.writer.put("stop.json", notice)
-            except (OSError, ValueError):
-                pass
-            before = self._status(notice)
-        if before.storage in ("invalid", "conflict"):
-            raise PublicationError("conflicting public stop notice")
-        if before.confirmed:
-            return
-        if before.storage == "valid":
-            raise Indeterminate("stop visible, independent DNS commitments unconfirmed")
-        raise Indeterminate("stop requested locally, public stop unconfirmed")
+        status = self._status(notice)
+        if status.storage in ("invalid", "conflict", "valid"):
+            return status
+        # Only the independently signed and locally latched bytes can be
+        # sent. Another copy of those bytes may already be in flight.
+        try:
+            self.numbered.writer.put("stop.json", notice)
+        except (OSError, ValueError):
+            pass
+        return self._status(notice)
 
+    def _archive_emergency(self, kind, body):
+        from . import records
+
+        try:
+            history = self.numbered.history
+            if history.scope != records.scope(self.profile):
+                return False
+            history.emergency(kind, encode(body))
+        except (ValueError, OSError):
+            return False
+        return True
+
+    def _activate_numbered_stop(self, notice):
+        expected = sha384(notice).hexdigest()
+        retirement_failed = False
+        try:
+            self.numbered.continuity.retire(self.profile, expected)
+        except Indeterminate:
+            retirement_failed = True
+        _record_stop(self.path, self.profile, notice)
+        # Use each archive operation once. Public withdrawal must still run
+        # when the archive cannot confirm that it retained either record.
+        missing = []
+        history = self.numbered.history
+        if history is not None and not self._archive_emergency("intent", {"notice_sha384": expected}):
+            missing.append("intent")
+        status = self._activate_numbered(notice)
+        if history is not None and not self._archive_emergency(
+                "activation", {"notice_sha384": expected, "storage": status.storage,
+                               "dns": list(status.dns), "confirmed": int(status.confirmed)}):
+            missing.append("activation")
+        follow_up = ""
+        if missing:
+            follow_up = (f"; private history recording unconfirmed ({', '.join(missing)}), "
+                         "independent follow-up required")
+        if status.storage in ("invalid", "conflict"):
+            raise PublicationError(f"conflicting public stop notice{follow_up}")
+        if not status.confirmed:
+            if status.storage == "valid":
+                raise Indeterminate(f"stop visible, independent DNS commitments unconfirmed{follow_up}")
+            raise Indeterminate(f"stop requested locally, public stop unconfirmed{follow_up}")
+        if retirement_failed:
+            raise Indeterminate(f"public stop confirmed, continuity retirement unavailable{follow_up}")
+        if missing:
+            raise Indeterminate(f"public stop confirmed{follow_up}")
 
     def activate(self, notice: bytes) -> None:
         # The callback must authenticate the notice against the selected profile.
         if self.verify_notice(notice) is not True:
             raise PublicationError("invalid stop notice")
         if self.numbered is not None:
-            try:
-                self.numbered.continuity.retire(self.profile, sha384(notice).hexdigest())
-            except Indeterminate:
-                _record_stop(self.path, self.profile, notice)
-                self._activate_numbered(notice)
-                raise Indeterminate("public stop confirmed, continuity retirement unavailable") from None
-            _record_stop(self.path, self.profile, notice)
-            self._activate_numbered(notice)
+            self._activate_numbered_stop(notice)
             return
         _record_stop(self.path, self.profile, notice)
         # A failed or delayed upload still blocks routine publication locally.
@@ -362,6 +398,8 @@ class Publisher:
         self.sign_policy = sign_policy
         self.verify_public = verify_public
         with _serialized(ledger) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_pin'").fetchone():
+                raise PublicationError("numbered publication journal requires its original controller")
             db.execute("CREATE TABLE IF NOT EXISTS identity "
                        "(single INTEGER PRIMARY KEY CHECK (single = 1), profile BLOB NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS approval "
