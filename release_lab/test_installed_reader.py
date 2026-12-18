@@ -3,10 +3,12 @@
 import os
 import shutil
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic_ns
 from unittest import TestCase
+from unittest.mock import patch
 
 from . import contract as c
 from . import gitpath, kits, local_peer, native, numbered, recovery, tufpath
@@ -36,27 +38,28 @@ class InstalledReaderChecks(TestCase):
         self.publish(self.folder, self.owner, self.first)
         self.initial = self.checkpoint(self.folder, self.owner, self.first, r.START + 10)
 
-    def generation(self, owner):
+    def generation(self, owner, *, suffix=""):
         local_peer.origins(owner)
         profile = owner.profile
         raw = c.encode(profile)
         trust = reader.Trust(profile["project"], r.H(raw),
                              *(profile[name] for name in ("git_origin", "metadata_origin",
                                                          "stop_origin", "kit_origin")))
-        directory = self.top / f"site-g{profile['generation']}"
+        directory = self.top / f"site-g{profile['generation']}{suffix}"
         (directory / "public").mkdir(parents=True)
         return directory, reader.Authority(raw, owner.anchor, trust)
 
     def select(self, directory, authority, name):
         return reader.InstalledReader(self.top / name, authority, directory, self.platform)
 
-    def policy(self, owner, now, *, revision, prior=None, kit=1, minimum=1, denied=()):
-        key = owner.profile["generation"], kit, minimum
+    def policy(self, owner, now, *, revision, prior=None, kit=1, minimum=1,
+               releases=None, denied=None):
+        key = r.scope(owner.profile)["profile"], kit, minimum
         if key not in self.assets:
             raw, grant, verified = fixture_package(owner, kit, minimum, self.plan)
             self.assets[key] = raw, verified
             owner._grants[kit, minimum] = c.decode(grant), raw
-        result = owner.policy(now, prior, kit, minimum, [self.release], denied=list(denied))
+        result = owner.policy(now, prior, kit, minimum, releases or [self.release], denied=denied)
         result["locations"][0]["platform"] = self.platform
         self.assertEqual(result["revision"], revision)
         return result
@@ -67,7 +70,7 @@ class InstalledReaderChecks(TestCase):
             (files / name).write_bytes(raw)
         if package:
             grant = policy["kit"]["body"]
-            raw, _ = self.assets[owner.profile["generation"], grant["revision"], grant["minimum"]]
+            raw, _ = self.assets[r.scope(owner.profile)["profile"], grant["revision"], grant["minimum"]]
             (files / ("kit-" + policy["locations"][0]["file_id"])).write_bytes(raw)
 
     def checkpoint(self, directory, owner, policy, now):
@@ -87,6 +90,26 @@ class InstalledReaderChecks(TestCase):
         output = self.top / label
         self.assertEqual(client.checkout("v1.0.0", self.repo, output, when), self.release)
         self.assertEqual((output / ".git" / "HEAD").read_text().strip(), self.release["commit"])
+
+    def interrupt_child(self, operation, prelude):
+        # Instrument the trusted launcher for one invocation, after it has
+        # installed and rechecked the measured kit. Exit inside the child so
+        # Python cleanup cannot make an interrupted write appear durable.
+        entry = "runpy.run_module(module, "
+        launcher = kits._CHILD.replace(entry, f"{prelude}\n{entry}")
+        self.assertNotEqual(launcher, kits._CHILD)
+        run = kits.run_installed
+
+        def check_exit(*args, **kwargs):
+            process = run(*args, **kwargs)
+            self.assertEqual(process.returncode, 86, process.stderr.decode())
+            return process
+
+        with (patch.object(kits, "_CHILD", launcher),
+              patch.object(kits, "run_installed", side_effect=check_exit) as installed):
+            with self.assertRaisesRegex(ValueError, "installed checker process failed"):
+                operation()
+            installed.assert_called_once()
 
     def test_current_kit_only_and_signed_file_id_repair(self):
         client = self.select(self.folder, self.authority, "original")
@@ -140,7 +163,7 @@ class InstalledReaderChecks(TestCase):
 
     def test_interrupted_enrollment_begins_a_fresh_exchange(self):
         client = self.select(self.folder, self.authority, "interrupted")
-        _, verified = self.assets[1, 1, 1]
+        _, verified = self.assets[self.authority.reference().pin, 1, 1]
         with self.assertRaisesRegex(ValueError, "observation time"):
             client._run(verified, "enroll", r.START + 10, monotonic_ns() - 601_000_000_000,
                         checkpoint=asdict(self.initial))
@@ -194,6 +217,155 @@ class InstalledReaderChecks(TestCase):
             self.assertEqual(client.recover(prior, (transition,), checkpoint, then + 40)["generation"], 2)
             with self.assertRaisesRegex(ValueError, "withdrawn version"):
                 client.checkout("v1.0.0", self.repo, self.top / "replacement-denied", then + 50)
+
+    def test_upgrade_child_interruption_retains_minimum_and_resumes_by_slot(self):
+        boundaries = ("after_staging", "before_switch", "after_switch", "after_commit")
+        for boundary in boundaries:
+            self.select(self.folder, self.authority, boundary).enroll(self.initial, r.START + 10)
+
+        offered = self.policy(self.owner, r.START + 40, revision=2, prior=self.first,
+                              kit=2, minimum=2)
+        self.publish(self.folder, self.owner, offered)
+        for boundary in boundaries:
+            with self.subTest(boundary=boundary):
+                client = self.select(self.folder, self.authority, boundary)
+                self.interrupt_child(partial(client.upgrade, r.START + 50), f"""
+from release_lab import upgrades
+upgrade = upgrades.Reader.upgrade
+
+def interrupted(self, *args, **kwargs):
+    def checkpoint(boundary):
+        if boundary == {boundary!r}:
+            os._exit(86)
+    result = upgrade(self, *args, checkpoint=checkpoint, **kwargs)
+    if {boundary!r} == "after_commit":
+        os._exit(86)
+    return result
+
+upgrades.Reader.upgrade = interrupted
+""")
+                restarted = self.select(self.folder, self.authority, boundary)
+                state = restarted.reader._load()
+                self.assertEqual(state["policy"], offered)
+                committed = boundary == "after_commit"
+                self.assertEqual(state["installed"]["grant"], (offered if committed else self.first)["kit"])
+                if committed:
+                    self.assertIsNone(state["pending"])
+                else:
+                    candidate = state["pending"]["candidate"]
+                    self.assertEqual(candidate["grant"], offered["kit"])
+                    moved = boundary == "after_switch"
+                    self.assertTrue(restarted.reader._slot(self.owner.profile, candidate,
+                                                           staging=not moved).is_dir())
+                    self.assertFalse(restarted.reader._slot(self.owner.profile, candidate,
+                                                            staging=moved).exists())
+                    output = self.top / ("unavailable-" + boundary)
+                    with self.assertRaisesRegex(ValueError, "authenticated kit update required"):
+                        restarted.checkout("v1.0.0", self.repo, output, r.START + 60)
+                    self.assertFalse(output.exists())
+
+                # Only the authenticated local bytes can complete this upgrade.
+                package = self.folder / "public" / ("kit-" + offered["locations"][0]["file_id"])
+                package.rename(package.with_suffix(".hidden"))
+                try:
+                    self.assertEqual(restarted.upgrade(r.START + 70), 2)
+                    self.assertIsNone(restarted.reader._load()["pending"])
+                    self.check(restarted, "resumed-" + boundary, r.START + 80)
+                finally:
+                    package.with_suffix(".hidden").rename(package)
+
+    def test_disputed_recovery_authenticates_histories_and_preserves_the_named_exception(self):
+        added = dict(self.release, version="v2.0.0")
+        views = {}
+        for name, tag in (("named", "a" * 40), ("unrelated", "b" * 40)):
+            folder = self.top / (name + "-view")
+            shutil.copytree(self.folder, folder)
+            disputed = self.policy(self.owner, r.START + 40, revision=2, prior=self.first,
+                                   releases=[self.release, dict(added, tag=tag)])
+            self.publish(folder, self.owner, disputed)
+            observed = self.checkpoint(folder, self.owner, disputed, r.START + 50)
+            self.select(folder, self.authority, name).enroll(observed, r.START + 60)
+            views[name] = disputed
+
+        genuine = self.policy(self.owner, r.START + 40, revision=2, prior=self.first,
+                              releases=[self.release, added])
+        archive = self.policy(self.owner, r.START + 50, revision=3, prior=genuine,
+                              releases=genuine["releases"], denied=["v2.0.0"])
+        then = archive["expires"] + 60
+        successor = r.Authority(generation=2, now=then, signers=[self.release["signer"]])
+        folder, authority = self.generation(successor)
+        policies = []
+        for revision in (1, 2, 3):
+            policy = self.policy(successor, then + revision, revision=revision,
+                                 prior=policies[-1] if policies else None,
+                                 releases=archive["releases"], denied=archive["denied"])
+            self.publish(folder, successor, policy)
+            policies.append(policy)
+        initial, middle, current = policies
+        checkpoint = self.checkpoint(folder, successor, current, then + 10)
+        prior = self.authority.reference()
+        step = recovery.Transition(
+            self.owner.stop, c.encode(archive),
+            self.owner.transition(archive, successor, initial, disputed=views["named"]),
+            authority.reference(), c.encode(initial),
+            history=(c.encode(self.first), c.encode(genuine)),
+        )
+        with self.assertRaisesRegex(ValueError, "broken link"):
+            self.select(folder, authority, "unrelated").recover(
+                prior, (step,), checkpoint, then + 20, final_history=(c.encode(middle),))
+        named = self.select(folder, authority, "named")
+        with self.assertRaisesRegex(ValueError, "conflicting policy revision"):
+            named.recover(prior, (replace(step, history=(*step.history, c.encode(views["named"]))),),
+                          checkpoint, then + 20, final_history=(c.encode(middle),))
+        wrong_middle = dict(middle, previous="0" * 64)
+        with self.assertRaisesRegex(ValueError, "broken link"):
+            named.recover(prior, (step,), checkpoint, then + 20,
+                          final_history=(c.encode(wrong_middle),))
+        self.assertEqual(named.reader.history()["policy"], views["named"])
+        self.assertEqual(self.select(folder, authority, "unrelated").reader.history()["policy"],
+                         views["unrelated"])
+
+        self.assertEqual(named.recover(prior, (step,), checkpoint, then + 30,
+                                       final_history=(c.encode(middle),))["revision"], 3)
+        self.assertEqual(named.reader.history()["prior"], [
+            {"pin": prior.pin, "generation": 1, "policy": c.digest(c.encode(archive)),
+             "disputed": c.digest(c.encode(views["named"]))}
+        ])
+        self.check(named, "reconciled-checkout", then + 40)
+        output = self.top / "denied-after-reconciliation"
+        with self.assertRaisesRegex(ValueError, "withdrawn version"):
+            named.checkout("v2.0.0", self.repo, output, then + 41)
+        self.assertFalse(output.exists())
+
+    def test_damaged_selected_slot_requires_independent_repair(self):
+        client = self.select(self.folder, self.authority, "damaged")
+        client.enroll(self.initial, r.START + 10)
+        before = client.reader._load()
+        damaged = client.reader._slot(self.owner.profile, before["installed"]) / "checker"
+        original = damaged.read_bytes()
+        corrupted = b"!" + original[1:]
+        damaged.write_bytes(corrupted)
+        with patch.object(kits, "run_installed") as run:
+            with self.assertRaisesRegex(ValueError, "installed kit file digest"):
+                client.upgrade(r.START + 20)
+            run.assert_not_called()
+        client.mark_suspect()
+
+        restarted = self.select(self.folder, self.authority, "damaged")
+        proof = recovery.Reconstruction(c.encode(self.first), before["floors"], r.START + 20, True)
+        with self.assertRaisesRegex(ValueError, "independent checker pin mismatch"):
+            restarted.recover(self.authority.reference(), (), replace(self.initial, checker_sha384="0" * 96),
+                              r.START + 30, reconstruction=proof)
+        self.assertEqual(restarted.recover(self.authority.reference(), (), self.initial,
+                                           r.START + 40, reconstruction=proof)["kit"], 1)
+        after = restarted.reader._load()
+        self.assertEqual(after["floors"], before["floors"])
+        self.assertEqual(after["installed"]["grant"], before["installed"]["grant"])
+        clean = restarted.reader._slot(self.owner.profile, after["installed"]) / "checker"
+        self.assertNotEqual(clean, damaged)
+        self.assertEqual(clean.read_bytes(), original)
+        self.assertEqual(damaged.read_bytes(), corrupted)
+        self.check(restarted, "repaired-checkout", r.START + 50)
 
     def test_large_adjacent_chain_crosses_installed_pipe(self):
         client = self.select(self.folder, self.authority, "long-history")
@@ -252,3 +424,69 @@ class InstalledReaderChecks(TestCase):
         with self.assertRaisesRegex(ValueError, "independent replacement kit authority"):
             active.recover(self.authority.reference(), (), self.initial, r.START + 20,
                            reconstruction=reconstruction)
+
+    def test_suspect_kit_replacement_restarts_on_both_sides_of_activation(self):
+        for label in ("before_commit", "after_commit"):
+            client = self.select(self.folder, self.authority, label)
+            client.enroll(self.initial, r.START + 10)
+            client.mark_suspect(kit=True)
+
+        then = r.START + 60
+        prior = self.authority.reference()
+
+        def replacement(*, reuse_kit=False):
+            successor = r.Authority(generation=2, now=then, signers=[self.release["signer"]])
+            if reuse_kit:
+                successor.kits = self.owner.kits
+                successor.profile["kit"] = self.owner.profile["kit"]
+            folder, authority = self.generation(successor, suffix="-reused" if reuse_kit else "")
+            initial = self.policy(successor, then, revision=1)
+            self.publish(folder, successor, initial)
+            checkpoint = self.checkpoint(folder, successor, initial, then + 10)
+            step = recovery.Transition(self.owner.stop, c.encode(self.first),
+                                       self.owner.transition(self.first, successor, initial),
+                                       authority.reference(), c.encode(initial))
+            return folder, authority, checkpoint, step
+
+        folder, authority, checkpoint, step = replacement(reuse_kit=True)
+        with patch.object(kits, "run_installed") as run:
+            with self.assertRaisesRegex(ValueError, "independent replacement kit authority"):
+                self.select(folder, authority, "before_commit").recover(
+                    prior, (step,), checkpoint, then + 20)
+            run.assert_not_called()
+
+        folder, authority, checkpoint, step = replacement()
+        for boundary in ("before_commit", "after_commit"):
+            with self.subTest(boundary=boundary):
+                client = self.select(folder, authority, boundary)
+                challenges = client.reader.folder / "handoff-challenges"
+                existing = set(challenges.iterdir())
+                attempt = partial(client.recover, prior, (step,), checkpoint, then + 30)
+                self.interrupt_child(attempt, f"""
+from release_lab import upgrades
+commit = upgrades.Reader._commit
+
+def interrupted(self, state):
+    if {boundary!r} == "after_commit":
+        commit(self, state)
+    os._exit(86)
+
+upgrades.Reader._commit = interrupted
+""")
+                used = set(challenges.iterdir())
+                self.assertEqual(len(used - existing), 1)
+                with self.assertRaisesRegex(ValueError, "retired generation"):
+                    self.select(self.folder, self.authority, boundary).upgrade(then + 40)
+                restarted = self.select(folder, authority, boundary)
+                if boundary == "before_commit":
+                    self.assertEqual(restarted.reader._load()["pin"], prior.pin)
+                    self.assertEqual(restarted.recover(prior, (step,), checkpoint,
+                                                      then + 50)["generation"], 2)
+                    self.assertEqual(len(set(challenges.iterdir()) - used), 1)
+                else:
+                    self.assertEqual(restarted.reader._load()["pin"], authority.reference().pin)
+                    with self.assertRaisesRegex(ValueError, "stale recovery state"):
+                        restarted.recover(prior, (step,), checkpoint, then + 50)
+                    self.assertEqual(set(challenges.iterdir()), used)
+                self.assertEqual(restarted.reader._suspicion(prior.pin), "kit")
+                self.check(restarted, "replacement-" + boundary, then + 60)

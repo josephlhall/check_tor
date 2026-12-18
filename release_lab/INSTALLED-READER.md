@@ -35,7 +35,17 @@ kit-signing pair requires a separately authorized replacement kit authority.
 For generation replacement supply every adjacent signed recovery transition and
 the required archived decisions. Archived predecessors may be expired. A
 replacement must present a current signed decision and fresh incident evidence.
-The reader retains authenticated denials and retired generations.
+The reader retains authenticated denials and retired generations. A signed
+recovery transition can identify one disputed local policy by its digest.
+Only a reader with that exact local policy can use the exception. It keeps
+the disputed digest alongside the genuine archive digest.
+
+If the installed child exits during recovery, check the reader under the
+independently confirmed replacement authority. Before state commits, recovery
+requires a fresh supervision exchange. After state commits, the replacement
+can verify a checkout and a recovery request from the former authority is stale.
+A damaged retained kit requires independent recovery. The verified replacement
+files go into a separate slot and the damaged files remain outside selection.
 
 ## Normal use
 
@@ -61,7 +71,13 @@ python -B -m unittest -v release_lab.test_installed_reader
 Local object files model the public B2 store, DNS and published stop notice.
 The fixture runs the transport's exact endpoint, file ID, response and signature
 checks without an external network. Git verification, fresh child processes and
-on-disk state are real. A reader given a complete undetected rollback of its state
+on-disk state are real. The interruption controls terminate the child after
+staging, before and after moving the kit into place, and after recording the
+selection. Checkout remains blocked by the new minimum until selection
+commits. A restarted upgrade can complete from the retained, reverified kit
+files when the current decision still authorizes them.
+
+A reader given a complete undetected rollback of its state
 and public view can still accept the older view while its signed approval is
 valid. The current independent checkpoint and retained refusal evidence cover
 distinct failure modes.
