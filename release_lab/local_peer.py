@@ -82,8 +82,14 @@ class Public:
         try:
             fd = os.open(self.root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as stream:
-                c.require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "invalid fixture file")
-                return wire.Response(url, 200, headers, stream.read(max_bytes + 1))
+                info = os.fstat(stream.fileno())
+                c.require(stat.S_ISREG(info.st_mode), "invalid fixture file")
+                # Large transport bounds must not preallocate a kit-sized buffer
+                # for every tiny metadata file in the constrained host rehearsal.
+                c.require(info.st_size <= max_bytes, "oversized fixture")
+                body = stream.read(info.st_size + 1)
+                c.require(len(body) == info.st_size, "fixture changed during read")
+                return wire.Response(url, 200, headers, body)
         except FileNotFoundError:
             return wire.Response(url, 404)
 

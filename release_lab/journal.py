@@ -2,17 +2,45 @@
 
 import os
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from . import contract as c
 
 
+_writer = ContextVar("locked_state_writer", default=None)
+
+
+@contextmanager
+def track(writer):
+    """Route durable writes in this execution context through the service checkpoint."""
+    token = _writer.set(writer)
+    try:
+        yield
+    finally:
+        _writer.reset(token)
+
+
 def save(path, data):
+    write(path, c.encode(data))
+
+
+def write(path, raw):
+    (_writer.get() or replace)(path, raw)
+
+
+def replace(path, raw, *, staging=None):
     # Only rename a complete record. Synchronize both file and directory.
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(c.encode(data))
+    folder = staging or path.parent
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        tmp.write(raw)
         tmp.flush()
         os.fsync(tmp.fileno())
-    os.replace(tmp.name, path)
+    try:
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
     fd = os.open(path.parent, os.O_RDONLY)
     try:
         os.fsync(fd)

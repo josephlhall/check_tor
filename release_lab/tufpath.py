@@ -22,6 +22,7 @@ from tuf.api.metadata import MetaFile, Metadata, Root, Snapshot, TargetFile, Tar
 from tuf.ngclient import Updater, UpdaterConfig
 from tuf.ngclient.fetcher import FetcherInterface
 
+from . import journal
 from .contract import ALGORITHMS, valid_public_key
 
 ROLE_TYPES = (Root, Targets, Snapshot, Timestamp)
@@ -257,18 +258,7 @@ def _sync_directory(path: Path) -> None:
 
 
 def _replace(path: Path, data: bytes) -> None:
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
-            temporary = Path(output.name)
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        _sync_directory(path.parent)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    journal.write(path, data)
 
 
 def _cache_root(cache: Path, root: Metadata, reserved: frozenset[str]) -> tuple[Metadata, dict[str, str]]:

@@ -34,11 +34,22 @@ The independent operator supplies the following read-only inputs under
   This checks the installation against local pins. The interpreter, service
   code, operator and host remain trusted.
 
+Stage only the files listed by `watch.SERVICE_FILES` in the protected
+`release_lab` package. Keep tests, fixtures and bytecode out. Independently
+inspect and measure the exact staged tree before executing it. The command
+refuses unexpected package entries. This check cannot authenticate the
+already running interpreter or its imports.
+
 Provision Service.initialize once with an absent private state directory at
 `/var/lib/release-observer` and an independent current checkpoint. Both
 entry points use the same nonblocking lock and observation history. Preserve
-the directory through restarts. A crash during a state update may require
-supervised reconciliation. Set the `uncertain` marker before using any restored
+the directory through restarts. The service commits each intended clock,
+incident, policy or TUF file replacement to the checkpoint before installation.
+After interruption it can finish that exact replacement if the file has
+either the previous or intended digest and all other tracked files still
+match. Never rebuild the checkpoint from whatever happens to be on disk.
+Earlier lab checkpoints use a different format and require supervised
+reconstruction. Set the `uncertain` marker before using any restored
 copy. Missing or inconsistent history requires supervised reconstruction with
 current evidence, retaining holds and denials. A self-consistent whole-host
 rollback cannot be detected by a second file on that host.
@@ -49,6 +60,13 @@ outside the challenge. This tests separate processes and request framing.
 It does not exercise an SSH server or prove administrative independence.
 
 ## Scheduled alerts
+
+Only scheduled failures may emit a single fixed reason on stderr.
+`observer-busy` means retry later. For `observer-config`, check the protected
+installation. For `observer-delivery`, inspect the notification provider.
+For `observer-history`, preserve state and obtain supervised reconciliation.
+For `observer-failed`, check service health and inputs. Never include provider
+messages or addresses in diagnostics.
 
 Invoke the same command with `scheduled` locally, without stdin. Both modes
 use the same private history. The scheduled job cannot return a receipt.

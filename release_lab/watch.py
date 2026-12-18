@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import channel, evidence, journal, native, numbered, observer, records, tufpath
+from . import channel, continuity, evidence, journal, native, numbered, observer, records, schedule
 from . import contract as c
 
 CONFIG = Path("/etc/release-observer")
@@ -27,12 +27,18 @@ def measurement(directory):
     return records.H(c.encode(files))
 
 
+# This explicit deployment list excludes the fixture authority, tests and
+# rehearsal drivers. Validate the exact installed package before starting it.
+SERVICE_FILES = tuple(name + ".py" for name in (
+    "__init__ channel continuity contract evidence gitpath incidents journal "
+    "native numbered observer publisher records schedule tufpath watch wire"
+).split())
+
+
 def service_measurement():
-    """Measure the actual protected application, separately from the candidate kit."""
     package = Path(__file__).resolve().parent
-    files = {path.name: records.H(path.read_bytes()) for path in package.glob("*.py")}
-    c.require("watch.py" in files and "observer.py" in files, "missing observer application")
-    return records.H(c.encode(files))
+    return records.H(c.encode({name: records.H((package / name).read_bytes())
+                               for name in SERVICE_FILES}))
 
 
 class Service:
@@ -54,7 +60,7 @@ class Service:
                                         limits=numbered.Limits(seconds=45))
         self.incidents = evidence.Reader(self.profile, tuple(pins["resolvers"]),
                                          reader.notice, exchange=exchange, timeout=4)
-        self.checkpoint = home / "continuity.json"
+        self.history = continuity.History(home, self.scope)
 
     def installed(self, policy):
         local = records.decode((self.config / "installed.json").read_bytes())
@@ -70,32 +76,19 @@ class Service:
     def _open(self):
         return observer.Observer(self.home, self.profile, self.anchor, self.peer, self.installed)
 
-    def _history(self):
-        files = [self.home / "observation.json"]
-        files.extend((self.home / "incidents").glob("*"))
-        tuf = self.home / "tuf"
-        floors = tufpath.floors(tuf) if tuf.exists() else None
-        return dict(scope=self.scope, floors=floors, files={
-            path.name: records.H(path.read_bytes()) for path in files
-            if not path.name.startswith("incident-lock-")})
-
     def initialize(self):
         self.home.mkdir(mode=0o700, parents=True, exist_ok=False)
         self._open()
-        journal.save(self.checkpoint, self._history())
+        self.history.initialize()
 
     @contextmanager
     def _locked(self):
-        # No implicit reenrollment on loss. A crash between a state write and
-        # its checkpoint requires supervised reconciliation, never a reset.
         with (self.home / "service.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            c.require(not (self.home / "uncertain").exists()
-                      and c.decode(self.checkpoint.read_bytes()) == self._history(),
-                      "uncertain observer state")
-            watcher = self._open()
-            yield watcher
-            journal.save(self.checkpoint, self._history())
+            self.history.recover()
+            with journal.track(self.history.write):
+                yield self._open()
+            self.history.verify()
 
     def observe(self, raw, now):
         request = observer._request(raw, self.scope, self.peer.name)
@@ -107,27 +100,41 @@ class Service:
         with self._locked() as watcher:
             result = watcher.evaluate(now, lambda: self.source, self.incidents.read_incidents)
             # Notification failures must not lose an authenticated observation.
-            journal.save(self.checkpoint, self._history())
+            self.history.verify()
             return handle(result)
 
 
 def main():
     signal.alarm(110)
+    reason = "observer-config"
     try:
+        package = Path(__file__).resolve().parent
+        c.require({f.name for f in package.iterdir()} == set(SERVICE_FILES)
+                  and all(not f.is_symlink() and f.is_file() for f in package.iterdir()),
+                  "unexpected observer package contents")
         service = Service(CONFIG, STATE)
+        reason = "observer-failed"
         now = int(time.time())
         if sys.argv[1:] == ["observe-v1"]:
             raw = sys.stdin.buffer.read(observer._EXCHANGE_LIMIT + 1)
             sys.stdout.buffer.write(service.observe(raw, int(time.time())))
         elif sys.argv[1:] == ["scheduled"]:
-            from .schedule import run
-            run(service, now)
+            schedule.run(service, now)
         else:
             return 2
+    except BlockingIOError:
+        reason = "observer-busy"
+    except continuity.HistoryError:
+        reason = "observer-history"
+    except schedule.DeliveryError:
+        reason = "observer-delivery"
     except Exception:
-        # Do not surface provider errors or destinations on the SSH channel.
-        return 1
-    return 0
+        pass
+    else:
+        return 0
+    if sys.argv[1:] == ["scheduled"]:
+        print(reason, file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

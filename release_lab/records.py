@@ -9,7 +9,8 @@ from copy import deepcopy
 from . import contract as c
 from . import native, tufpath
 from .numbered import Numbered
-from .fixtures import DAY, pair
+
+DAY = 86400
 
 START = 1799161200  # 2027-01-05 15:00 UTC
 PLATFORM = "linux-x86_64"
@@ -208,6 +209,8 @@ class Authority:
     """Synthetic builders. The default SSH identity is inert for record-only tests."""
 
     def __init__(self, project="quince", generation=1, signers=None, now=START):
+        from .fixtures import pair
+
         self.keys, self.anchor = tufpath.make_roles(now)
         self.kits, self.stops, self.recovery = pair(), pair(), pair()
         self._grants = {}
