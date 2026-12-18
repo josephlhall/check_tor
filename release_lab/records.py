@@ -9,6 +9,7 @@ from copy import deepcopy
 
 from . import contract as c
 from . import tufpath
+from .numbered import Numbered
 from .fixtures import DAY, pair
 
 START = 1799161200  # 2027-01-05 15:00 UTC
@@ -177,6 +178,8 @@ def fetch(profile, anchor, objects, now, cache, previous=None):
     """Use a private, locked, generation-specific cache and an already pinned profile."""
     c.integer(now)
     c.require(c.digest(anchor) == profile["anchor"], "anchor pin")
+    if isinstance(objects, Numbered):
+        return objects.fetch(profile, anchor, now, cache, previous)
     raw = tufpath.fetch(anchor, objects, now, cache, reserved=frozenset(_reserved(profile)))
     p = policy(profile, raw, now, previous)
     return p, min(p["expires"], tufpath.deadline(cache))
