@@ -114,7 +114,6 @@ class Gate:
         return None if row is None else records.decode(row, _EXCHANGE_LIMIT)
 
     def accept(self, reply: Reply, now: int, expected: tuple[int, str, int]) -> dict:
-        c.integer(now)
         # Preserve learned withdrawal before reporting a failed ordinary exchange.
         failure = None
         body = None
@@ -122,7 +121,9 @@ class Gate:
             session, raw, retired, floor = db.execute(
                 "SELECT session, pending, incident, floor FROM gate").fetchone()
             if session == self.session:
-                db.execute("UPDATE gate SET pending=NULL, floor=?", (max(floor, now),))
+                valid_clock = _positive(now) and now < 2**63
+                db.execute("UPDATE gate SET pending=NULL, floor=?",
+                           (max(floor, now) if valid_clock else floor,))
             try:
                 c.require(isinstance(reply, Reply) and reply.peer is self.peer,
                           "receipt lacks the pinned authenticated peer")
@@ -130,6 +131,7 @@ class Gate:
                 if "hold" in body["dns"] or body["stop"] == "valid":
                     db.execute("UPDATE gate SET incident=?", (reply.raw,))
                     raise ValueError("observation reports withdrawal")
+                c.integer(now)
                 c.require(retired is None, "observer withdrawal remains latched")
                 c.require(session == self.session and raw is not None, "no outstanding observation")
                 c.require(now >= floor, "observation controller clock regressed")

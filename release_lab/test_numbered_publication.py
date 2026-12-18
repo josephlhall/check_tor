@@ -296,6 +296,59 @@ class NumberedPublisherTests(unittest.TestCase):
         self.assertEqual(s.store.sends, before)
         self.assertEqual(len(s.sign_log), 2)
 
+    def test_slow_incident_read_exhausts_publication_window(self):
+        s = self.scenario()
+        pub = s.open()
+        now = START
+        pub.clock = lambda: now
+
+        def delay():
+            nonlocal now
+            if s.store.sends:
+                now = START + records.LIFETIME
+            return s.evidence
+
+        pub.evidence = delay
+        with self.assertRaises(p.StalledReservation):
+            s.initial(pub)
+        self.assertEqual(len(s.store.sends), 1)
+        self.assertIsNone(s.git.public_entry)
+
+    def test_promotion_must_start_inside_challenge_window(self):
+        s = self.scenario()
+        pub = s.open()
+        now = START
+
+        def accept_then_delay(*args):
+            nonlocal now
+            receipt = accept(*args)
+            now += 120
+            return receipt
+
+        accept = pub.gate.accept
+        pub.gate.accept = accept_then_delay
+        pub.clock = lambda: now
+        with self.assertRaisesRegex(p.Indeterminate, "receipt expired"):
+            s.initial(pub)
+        self.assertIsNone(s.git.public_entry)
+        self.assertEqual(s.open().resume(now, s.git)["revision"], 1)
+
+    def test_invalid_receipt_clock_still_latches_withdrawal(self):
+        s = self.scenario()
+        pub = s.open()
+
+        def withdraw(request, now):
+            s.evidence = incidents.Evidence(notice=incidents.notice_reply(s.profile, s.authority.stop))
+            reply = s.observe(request, now)
+            pub.clock = lambda: None
+            return reply
+
+        pub.observe = withdraw
+        with self.assertRaises(ValueError):
+            s.initial(pub)
+        self.assertEqual(pub.gate.incident()["stop"], "valid")
+        self.assertIsNone(s.git.public_entry)
+
     def test_signed_stop_exact_retry_and_independent_visibility(self):
         s = self.scenario()
         s.initial()

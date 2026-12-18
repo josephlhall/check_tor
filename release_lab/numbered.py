@@ -103,7 +103,12 @@ class Numbered:
                 if role == "timestamp":
                     remembered[version] = raw
 
-        n, objects = self._discover(start, root.signed.version, remembered)
+        try:
+            n, objects = self._discover(start, root.signed.version, remembered)
+        except (tuf.exceptions.RepositoryError, OverflowError, RecursionError) as exc:
+            # These parses precede tuf.fetch's exception boundary. Report a
+            # normal refusal so the caller still samples the incident channels.
+            raise tuf.TufError("invalid numbered metadata") from exc
         # Verify without cached top-level files first. Even a repeat must supply
         # all signed dependencies. No network reads during the locked replay.
         with TemporaryDirectory() as folder:

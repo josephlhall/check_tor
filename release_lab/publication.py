@@ -769,13 +769,21 @@ class Publisher:
             revision, raw, entry_bytes, deadline, _, _ = pending
             policy = self._policy(pending)
 
+            receipt_until = None
+
             def guard():
                 checked = self._start(now)
                 self._check_continuity(db)
+                if self.numbered is not None:
+                    # The incident reads and continuity lock can consume the
+                    # rest of an approval or challenge before a mutation.
+                    checked = self._now(now)
                 if checked >= deadline:
                     raise self._stalled(revision, "approval is outside its validity interval")
                 if checked < policy["approved"]:
                     raise PublicationError("reserved approval is outside its validity interval")
+                if receipt_until is not None and checked >= receipt_until:
+                    raise Indeterminate("independent receipt expired before confirmation")
                 return checked
 
             guard()
@@ -822,9 +830,10 @@ class Publisher:
                 reply = self.observe(request, issued)
             except (OSError, ValueError) as exc:
                 raise Indeterminate(f"independent observation failed: {exc}") from exc
-            received = self._sample(now)
+            received = None
             failure = None
             try:
+                received = self._sample(now)
                 self._remember_time(received)
             finally:
                 # The gate latches an authenticated withdrawal even when this
@@ -833,6 +842,8 @@ class Publisher:
                     receipt = self.gate.accept(reply, received, (revision, records.H(raw), deadline))
                 except (OSError, ValueError) as exc:
                     failure = exc
+            if self.numbered is not None and failure is None:
+                receipt_until = issued + 120
             guard()
             if failure is not None:
                 raise Indeterminate(f"independent observation failed: {failure}") from failure

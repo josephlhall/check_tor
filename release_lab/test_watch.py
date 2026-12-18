@@ -68,6 +68,27 @@ class Process(unittest.TestCase):
         self.assertTrue(local_peer.service(self.home).scheduled(r.START, lambda result: result.withdrawal))
         self.assertIsNone(c.decode(self.call(self.gate.issue(r.START), r.START).raw)["revision"])
 
+    def test_malformed_timestamp_cannot_skip_final_stop_check(self):
+        import json
+
+        service = local_peer.service(self.home)
+        path = self.public / numbered.slot(1)
+        timestamp = json.loads(path.read_bytes())
+        timestamp["signed"]["expires"] = "invalid"
+        path.write_bytes(c.encode(timestamp))
+        read = service.source.get
+
+        def during(name):
+            if name == numbered.slot(1):
+                (self.public / "stop.json").write_bytes(self.a.stop)
+            return read(name)
+
+        service.source.get = during
+        result = service.scheduled(r.START, lambda result: result)
+        self.assertIsNone(result.policy)
+        self.assertTrue(result.withdrawal)
+        self.assertEqual(result.stop_sha384, r.H(self.a.stop))
+
     def test_rollback_overlap_and_incompatible_installation(self):
         service = local_peer.service(self.home)
         state = self.home / "state" / "observation.json"
