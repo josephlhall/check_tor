@@ -13,6 +13,10 @@ from . import contract as c
 from . import enrollment, evidence, journal, kits, local_peer, native, numbered, recovery, upgrades
 from . import records as r
 
+# The local pipe can carry up to 16 adjacent recovery links with two
+# hex-encoded 512 kB policies per link. Individual public limits still apply.
+PIPE_LIMIT = 40 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class Trust:
@@ -159,6 +163,7 @@ class InstalledReader:
                                 home=str(self.home), public_folder=str(self.public_folder),
                                 platform=self.platform, trust=trust,
                                 authority=_reference(self.authority.reference()), parameters=parameters))
+        c.require(len(request) <= PIPE_LIMIT, "installed request size")
         with tempfile.TemporaryDirectory(prefix="release-lab-reader-") as root:
             slot = Path(root) / "verified"
             kits.install(verified, slot)
@@ -327,7 +332,7 @@ def _serve(request):
 
 def main():
     try:
-        request = c.decode(sys.stdin.buffer.read(2**20 + 1))
+        request = c.decode(sys.stdin.buffer.read(PIPE_LIMIT + 1), limit=PIPE_LIMIT)
         reply = {"error": None, "result": _serve(request)}
     except (OSError, ValueError) as exc:
         reply = {"error": str(exc)[:512], "result": None}

@@ -194,6 +194,32 @@ class InstalledReaderChecks(TestCase):
             with self.assertRaisesRegex(ValueError, "withdrawn version"):
                 client.checkout("v1.0.0", self.repo, self.top / "replacement-denied", then + 50)
 
+    def test_large_adjacent_chain_crosses_installed_pipe(self):
+        client = self.select(self.folder, self.authority, "long-history")
+        client.enroll(self.initial, r.START + 10)
+        prior = self.authority.reference()
+        old = self.owner
+        history = self.first
+        steps = []
+        entries = [self.release] + [dict(self.release, version=f"v1.0.{i}")
+                                    for i in range(1, 128)]
+        for generation in (2, 3):
+            now = r.START + generation * 60
+            successor = r.Authority(generation=generation, now=now, signers=[self.release["signer"]])
+            folder, authority = self.generation(successor)
+            replacement = self.policy(successor, now, revision=1)
+            replacement["releases"] = entries
+            steps.append(recovery.Transition(
+                old.stop, c.encode(history), old.transition(history, successor, replacement),
+                authority.reference(), c.encode(replacement)))
+            old, history = successor, replacement
+        self.assertGreater(len(c.encode([reader._transition(s) for s in steps])), 2**20)
+        self.publish(folder, successor, replacement)
+        checkpoint = self.checkpoint(folder, successor, replacement, now + 5)
+        current = self.select(folder, authority, "long-history")
+        result = current.recover(prior, steps, checkpoint, now + 10)
+        self.assertEqual(result["generation"], 3)
+
     def test_known_loss_needs_independent_reconstruction(self):
         client = self.select(self.folder, self.authority, "restoration")
         client.enroll(self.initial, r.START + 15)

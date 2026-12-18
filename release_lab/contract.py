@@ -29,8 +29,8 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def decode(data):
-    require(type(data) is bytes and len(data) <= 2**20, "record size")
+def decode(data, *, limit=2**20):
+    require(type(data) is bytes and len(data) <= limit, "record size")
     try:
         record = json.loads(data.decode("ascii"))
         # A duplicate field, even an identical one, cannot round-trip.

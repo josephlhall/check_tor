@@ -65,3 +65,11 @@ on-disk state are real. A reader given a complete undetected rollback of its sta
 and public view can still accept the older view while its signed approval is
 valid. The current independent checkpoint and retained refusal evidence cover
 distinct failure modes.
+
+The local supervision pipe carries up to 40 MiB of canonical JSON for the
+entire request, including up to 16 transitions and any additional archive
+history. Each public record remains subject to its own smaller limit.
+Oversized histories require a supervised checkpoint. A supplied Git
+repository is a disposable untrusted mirror. The caller associates it with
+the independently pinned origin. The client verifies exact contents and
+signature without establishing a network connection to that origin.
