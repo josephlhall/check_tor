@@ -1,0 +1,67 @@
+# Supervised installed reader
+
+This is an offline Candidate 02 rehearsal with synthetic peers and
+disposable Git repositories. The trusted controller is
+[`InstalledReader`](installed_reader.py). Provider authentication, human
+discovery and the final instructions for actual readers remain separate
+qualification work.
+
+## First use and recovery
+
+Prepare the trusted offline Python environment and verifier measurements using
+[the kit procedure](KITS.md). Provide the project, full profile digest, exact
+Git, metadata, stop and kit origins, and resolver endpoints through the
+recognized independent source. Its current checkpoint supplies the exact policy
+digest and revision, authenticated deadline, minimum kit revision, archive
+digest and URL, and reviewed checker ZIP digest. Keep these values independent
+of the public fixture and the candidate kit. A genuine but obsolete checkpoint
+cannot establish freshness.
+
+The controller discovers numbered metadata at the independently introduced
+origin, checks the current signed policy against the checkpoint and checks the
+incident evidence. It fetches the exact B2 file ID, verifies the signed grant and
+checks the complete archive and the reviewed checker before it starts a child.
+The installed child uses a fresh supervision nonce. It reads the public
+decision again, matches the independent checkpoint supplied over a private pipe
+and finishes enrollment within the ten-minute request window. An interrupted
+operation requires a fresh request. The local fixture models the recognized
+peer with that pipe and uses independently supplied checkpoint values. It does
+not simulate a human conversation or authenticate a real identity.
+
+If a loss or restoration is known, mark it in the reader and obtain an
+independent reconstruction including verified policy and TUF floors.
+A suspected checker requires independent executable verification. A suspected
+kit-signing pair requires a separately authorized replacement kit authority.
+For generation replacement supply every adjacent signed recovery transition and
+the required archived decisions. Archived predecessors may be expired. A
+replacement must present a current signed decision and fresh incident evidence.
+The reader retains authenticated denials and retired generations.
+
+## Normal use
+
+The original reader state holds the selected archive members under its
+generation. On each operation the controller reauthenticates the exact
+retained kit against its signed grant, populates a private runtime directory
+and runs the approved installed code with isolated Python and bundled SSH.
+The installed child reads numbered policy and independent incident evidence,
+then uses the controlled Git path to verify the selected version's exact tag,
+hybrid signer, direct commit and clean detached checkout. It never runs
+the checkout's files. A policy may authorize a compatible kit upgrade or
+repair the exact file ID. Repeat verification uses the locally retained
+verified kit. A learned stop still refuses when the public notice disappears.
+
+Run the installed-process controls with an independently measured
+`LAB_KIT_INPUTS` plan for this host, including the installed reader module in
+the checker ZIP.
+
+```sh
+python -B -m unittest -v release_lab.test_installed_reader
+```
+
+Local object files model the public B2 store, DNS and published stop notice.
+The fixture runs the transport's exact endpoint, file ID, response and signature
+checks without an external network. Git verification, fresh child processes and
+on-disk state are real. A reader given a complete undetected rollback of its state
+and public view can still accept the older view while its signed approval is
+valid. The current independent checkpoint and retained refusal evidence cover
+distinct failure modes.

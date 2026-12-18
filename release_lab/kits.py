@@ -190,6 +190,28 @@ def verify_archive(raw, profile_raw, anchor, grant_raw, introduction):
     return VerifiedKit(introduction.platform, revision, MappingProxyType(files))
 
 
+def from_members(profile, platform, files, grant, anchor):
+    """Reauthenticate flat members retained by Reader against the signed asset.
+
+    Executable kits are emitted by assemble in the canonical padded format.
+    Rebuild that representation to check the exact package and every member
+    without requiring a second download after restart.
+    """
+    body = records.kit(profile, grant)
+    asset = next((item for item in body["assets"] if item["platform"] == platform), None)
+    c.require(asset is not None, "missing package for platform")
+    manifest, raw = records.make_package(profile, anchor, body["revision"], platform, {
+        name: content for name, content in files.items() if name != enrollment.MANIFEST
+    })
+    c.require(files.get(enrollment.MANIFEST) == manifest, "retained kit manifest mismatch")
+    profile_raw = c.encode(profile)
+    introduced = Introduction(profile["project"], platform, records.H(profile_raw),
+                              asset["sha384"], body["minimum"])
+    checked = verify_archive(raw, profile_raw, anchor, c.encode(grant), introduced)
+    c.require(checked.files == files, "retained kit files mismatch")
+    return checked
+
+
 def _runtime():
     machine = os.uname().machine
     platform = f"{sys.platform}-{machine}"

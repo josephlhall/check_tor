@@ -4,7 +4,9 @@ Only the local test driver creates this child. Public object files model an
 untrusted HTTP service. No signing keys or writer credentials enter the child.
 """
 
+import os
 from pathlib import Path
+import stat
 import sys
 
 from . import channel, contract as c, incidents, journal, native, observer, records, watch, wire
@@ -59,6 +61,12 @@ class Public:
             packet = (pack("!6H", 0, 0x81A0, 1, 1, 0, 0) + request.body[12:] +
                       b"\xc0\x0c" + pack("!HHIH", 16, 1, 60, len(data)) + data)
             return wire.Response(url, 200, (("Content-Type", "application/dns-message"),), packet)
+        if url.startswith(self.profile["kit_origin"] + "?"):
+            endpoint, _, file_id = url.partition("?fileId=")
+            c.require(native.kit_url(self.profile["kit_origin"], file_id) == url
+                      and endpoint == self.profile["kit_origin"], "unexpected fixture kit URL")
+            return self._file("kit-" + file_id, url, max_bytes,
+                              (("X-Bz-File-Id", file_id),))
         if url == self.profile["stop_origin"] + "/stop.json":
             name = "stop.json"
         else:
@@ -66,9 +74,14 @@ class Public:
             c.require(url.startswith(prefix), "unexpected fixture origin")
             name = url[len(prefix):]
             c.matches(name, r"[a-z0-9]+(?:\.[a-z]+)+", "fixture object")
+        return self._file(name, url, max_bytes)
+
+    def _file(self, name, url, max_bytes, headers=()):
         try:
-            with (self.root / name).open("rb") as stream:
-                return wire.Response(url, 200, body=stream.read(max_bytes + 1))
+            fd = os.open(self.root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                c.require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "invalid fixture file")
+                return wire.Response(url, 200, headers, stream.read(max_bytes + 1))
         except FileNotFoundError:
             return wire.Response(url, 404)
 

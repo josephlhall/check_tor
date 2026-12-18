@@ -24,6 +24,7 @@ class Source:
     evidence: object
     package: object = None
     git_origin: str | None = None
+    validate_package: object = None
 
     def metadata(self):
         return self.objects() if callable(self.objects) else self.objects
@@ -445,4 +446,7 @@ class Reader:
     def _package(profile, anchor, source, policy, platform):
         from .enrollment import download_package
 
-        return download_package(profile, anchor, policy, platform, source.package)
+        files = download_package(profile, anchor, policy, platform, source.package)
+        if source.validate_package is not None:
+            source.validate_package(files, policy["kit"])
+        return files
