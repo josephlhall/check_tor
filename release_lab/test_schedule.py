@@ -117,6 +117,7 @@ class Schedule(unittest.TestCase):
         self.assertIn("missed", self.tick(due))
         checks = schedule.Checks({"pending": "https://checks.invalid/pending"}, self.provider)
         publisher = Mock()
+        publisher.path = self.home / "publisher.db"
         publisher.pending_status.return_value = object()
         self.assertTrue(schedule.pending(publisher, due, checks).failed)
         self.policy = self.a.policy(due + 1, self.policy)
@@ -128,6 +129,26 @@ class Schedule(unittest.TestCase):
         publisher.pending_status.side_effect = OSError()
         self.assertTrue(schedule.pending(publisher, due + 1, checks).failed)
         publisher.resume.assert_not_called()
+
+    def test_concurrent_pending_send_cannot_overtake_a_delayed_sample(self):
+        publisher = Mock()
+        publisher.path = self.home / "publisher.db"
+        publisher.pending_status.return_value = object()
+        signals = []
+
+        def delayed_send(request, **bounds):
+            publisher.pending_status.return_value = None
+            signals.append(schedule.pending(publisher, r.START + 1, checks))
+            return self.provider(request, **bounds)
+
+        checks = schedule.Checks({"pending": "https://checks.invalid/pending"}, delayed_send)
+        self.provider.now = r.START
+        self.assertTrue(schedule.pending(publisher, r.START, checks).accepted)
+        self.assertEqual(signals, [schedule.Signal("pending", True, False)])
+        self.assertEqual(self.provider.accepted, [("pending", True)])
+        checks = schedule.Checks({"pending": "https://checks.invalid/pending"}, self.provider)
+        self.assertTrue(schedule.pending(publisher, r.START + 2, checks).accepted)
+        self.assertEqual(self.provider.accepted, [("pending", True), ("pending", False)])
 
     def test_delayed_success_can_only_change_provider_view(self):
         self.provider.faults["renewal"] = "delay"

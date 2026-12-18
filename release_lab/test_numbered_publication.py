@@ -69,11 +69,15 @@ class Git(FixtureGit):
 
 
 class Scenario:
-    def __init__(self, home, *, git=None, project="quince"):
+    def __init__(self, home, *, git=None, project="quince", generation=1, origins=None,
+                 peer="independent-observer"):
         self.home = home
         home.mkdir(exist_ok=True)
         self.git = git or Git()
-        self.authority = records.Authority(project=project, signers=None if git is None else [git.signer])
+        self.authority = records.Authority(project=project, generation=generation,
+                                           signers=None if git is None else [git.signer])
+        if origins is not None:
+            origins(self.authority)
         self.profile = self.authority.profile
         if git is None:
             self.git.entry["signer"] = self.profile["signers"][0]
@@ -82,7 +86,7 @@ class Scenario:
         self.witness_path.parent.mkdir()
         p.Continuity.initialize(self.witness_path, self.profile)
         self.store = Store()
-        self.peer = observer.Peer("independent-observer")
+        self.peer = observer.Peer(peer)
         self.request_log = []
         self.sign_log = []
         self.evidence = incidents.normal(self.profile)
@@ -149,9 +153,9 @@ def all_names(batch, revision=2):
 
 
 class NumberedPublisherTests(unittest.TestCase):
-    def scenario(self, *, git=None, project="quince", directory=None):
+    def scenario(self, *, git=None, project="quince", directory=None, generation=1):
         directory = directory or Path(self.enterContext(tempfile.TemporaryDirectory()))
-        return Scenario(directory, git=git, project=project)
+        return Scenario(directory, git=git, project=project, generation=generation)
 
     def test_four_object_interruption_matrix(self):
         for index in range(4):
@@ -297,6 +301,55 @@ class NumberedPublisherTests(unittest.TestCase):
         self.assertNotEqual(s.request_log[-1], prior_request)
         self.assertEqual(s.store.sends, before)
         self.assertEqual(len(s.sign_log), 2)
+
+    def test_seed_refuses_missing_snapshot_and_preserves_exact_recovery_slot(self):
+        s = self.scenario(generation=2)
+        first = s.authority.policy(entries=[s.git.entry])
+        batch = numbered.batch(1, s.authority.publish(first))
+        s.store._objects.update(batch)
+        s.store.hide.add("1.snapshot.json")
+        with self.assertRaisesRegex(p.Indeterminate, "recovered batch missing"):
+            s.open().seed(first, START)
+        self.assertIsNone(s.open().head())
+        s.store.hide.clear()
+        self.assertEqual(s.open().seed(first, START + 1), first)
+        self.assertEqual(s.open().seed(first, START + 2), first)
+        self.assertEqual(s.open().archived_batch(1), (c.encode(first), batch))
+        self.assertEqual((s.sign_log, s.store.sends), ([], []))
+
+    def test_expired_numbered_release_draft_requires_exact_denial_before_renewal(self):
+        s = self.scenario()
+
+        def unavailable(*_):
+            raise TimeoutError("synthetic observer outage")
+
+        with self.assertRaisesRegex(p.Indeterminate, "observation failed"):
+            s.initial(s.open(observe=unavailable))
+        version = s.git.entry["version"]
+        self.assertEqual(s.git.inspect(s.git.entry), "draft")
+        pub = s.open(settlement=lambda _: ())
+        raw, batch = pub.archived_batch(1)
+        now = pub.pending_status(START).deadline
+        facts = p.HistoricalEvidence(raw, batch, s.store._objects.copy(), ())
+        before = (s.git.calls.copy(), s.store.sends.copy())
+
+        with self.assertRaises(p.StalledReservation):
+            pub.resume(now, s.git)
+        historical = pub.reconcile(now, lambda: facts)
+        self.assertEqual(c.encode(historical), raw)
+        self.assertIsNone(pub.active())
+        with self.assertRaisesRegex(p.Indeterminate, f"historical draft {version}"):
+            pub.preview_renewal(now, now + s.profile["lifetime"])
+        self.assertEqual((s.git.calls, s.store.sends), before)
+
+        denied = s.authority.policy(now, previous=historical, denied=[version])
+        change = p.Change(s.profile["project"], 1, 1, now, c.digest(c.encode(denied)), denied["expires"])
+        self.assertEqual(pub.change(change, denied, now), denied)
+        preview = pub.preview_renewal(now + 1, now + 1 + s.profile["lifetime"])
+        self.assertEqual(preview["revision"], 3)
+        self.assertEqual(preview["changes"], {})
+        self.assertEqual(s.git.inspect(s.git.entry), "draft")
+        self.assertEqual(s.git.calls, before[0])
 
     def test_slow_incident_read_exhausts_publication_window(self):
         s = self.scenario()

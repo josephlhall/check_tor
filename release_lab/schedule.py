@@ -1,9 +1,14 @@
 """Independent scheduled evaluation and bounded, content-free check signals."""
 
+import fcntl
 from dataclasses import dataclass
 
 from . import channel, observer, records, wire
 from . import contract as c
+
+
+class DeliveryError(ValueError):
+    """The provider did not acknowledge every notification."""
 
 
 @dataclass(frozen=True)
@@ -62,12 +67,18 @@ def report(monitor, result, checks):
 
 
 def pending(publisher, now, checks):
-    """Controller-side job. No publisher access is needed by the observer."""
+    """Serialize local pending samples and their sends across controller processes."""
+    path = publisher.path.with_name(publisher.path.name + ".pending-lock")
     try:
-        reservation = publisher.pending_status(now)
-    except (OSError, ValueError, RuntimeError):
-        return checks.signal("pending", True)
-    return checks.signal("pending", reservation is not None)
+        with path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                failed = publisher.pending_status(now) is not None
+            except (OSError, ValueError, RuntimeError):
+                failed = True
+            return checks.signal("pending", failed)
+    except OSError:
+        return Signal("pending", True, False)
 
 
 def run(service, now, exchange=channel.https):
@@ -80,5 +91,6 @@ def run(service, now, exchange=channel.https):
         return report(monitor, result, checks)
 
     status, signals = service.scheduled(now, send)
-    c.require(all(item.accepted for item in signals), "notification acceptance incomplete")
+    if not all(item.accepted for item in signals):
+        raise DeliveryError("notification acceptance incomplete")
     return status, signals

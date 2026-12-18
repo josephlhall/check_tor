@@ -8,6 +8,33 @@ uploads dependencies before the numbered timestamp. It requires exact bytes
 from anonymous readback and a fresh challenge receipt from the independent
 observer before it promotes or confirms a release.
 
+## Guided renewal
+
+Call `renewal.run` with the numbered publisher, a planned signed-role deadline,
+the operator's approval callback and the controller's pending check. Bind the
+publisher to an advancing wall-clock source. The operator confirms the exact
+preview once. Review time stays part of the decision while the controller
+checks current time before signing and after I/O.
+
+The controller resumes a durable renewal with the same revision, policy digest
+and archived objects. An interrupted run can resume that reservation without
+another review or signature. A failed numbered readback or unavailable
+observer exchange allows up to three attempts with 30- and 90-second delays,
+bounded by the approval deadline. Every observer attempt has a fresh
+challenge. The gate still refuses invalid receipts and latches authenticated
+withdrawals. An unresolved reservation for a release or material change
+requires its own reconciliation.
+
+The controller reports pending status when an attempt needs retry and samples
+again on exit. Use the same `schedule.pending` job for recurring checks. Its
+local lock serializes status sampling and each corresponding send. A concurrent
+sender gets an unaccepted result and sends nothing. Provider acceptance is
+distinct from delivery, and a timed-out provider request may arrive later.
+Launching the controller against real services and operating the external
+pending timer remain deployment gates.
+
+## Visibility and settlement
+
 The numbered path can retry a missing object at the same name with the exact
 reserved bytes. A copy of that write may still arrive later. Anonymous readback
 establishes what was available for verification, while provider settlement

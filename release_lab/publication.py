@@ -51,6 +51,10 @@ class StalledReservation(Indeterminate):
     """An expired reservation needs affirmative historical settlement evidence."""
 
 
+class RetryablePublication(Indeterminate):
+    """A numbered upload or independent exchange can be attempted again."""
+
+
 @dataclass(frozen=True)
 class HistoricalEvidence:
     """Separate archive and anonymous readback, plus resolved transport evidence.
@@ -174,7 +178,6 @@ class Publisher:
         if numbered is not None and (self.path.resolve() == numbered.continuity.path.resolve()
                                      or store is not None):
             raise PublicationError("numbered publication requires a separate continuity store and scoped I/O")
-        self.write_log = path.with_name(path.name + ".writes")
         self.intent_log = path.with_name(path.name + ".release-intent")
         self.promotion_log = path.with_name(path.name + ".promotion-intent")
         self.time_log = path.with_name(path.name + ".time")
@@ -509,10 +512,11 @@ class Publisher:
                         raise Indeterminate("replacement public head differs from supervised first decision")
                 except (OSError, ValueError) as exc:
                     raise Indeterminate("replacement numbered readback unavailable") from exc
-            if not self._names(1, raw) <= public.keys():
+            if any(public.get(name) is None for name in self._names(1, raw)):
                 raise Indeterminate("recovered batch missing from store")
             deadline = self._fetch(raw, public, now)
             self._check_running()
+            self._check_window(now, policy, deadline)
             self._save(db, policy, raw, public, deadline, _CONFIRMED, None,
                        self._summary(db, policy, None, deadline, "recovery"))
             return policy
@@ -552,7 +556,8 @@ class Publisher:
             if operation in {"release", "renewal"} and type(preview) is not dict:
                 raise PublicationError(f"{operation} requires its approved preview")
             previous = self._predecessor(db, now, release=operation == "release")
-            self._check_review(review, previous, now)
+            approved = review.approved_at if operation == "renewal" and self.clock is not None else now
+            self._check_review(review, previous, approved)
             entry = None
             if operation == "change":
                 policy = records.decode(c.encode(change), 512000)
@@ -561,7 +566,7 @@ class Publisher:
                         expected_deadline != review.deadline):
                     raise PublicationError("material policy differs from approval; obtain a fresh review")
             else:
-                policy = records.decode(c.encode(self._new_policy(previous, now, kit, locations)),
+                policy = records.decode(c.encode(self._new_policy(previous, approved, kit, locations)),
                                         512000)
                 expected_deadline = self._planned_deadline(policy, preview.get("deadline"))
                 if operation == "release":
@@ -590,7 +595,7 @@ class Publisher:
             raw = c.encode(policy)
             records.policy(self.profile, raw, now, previous)
             revision = policy["revision"]
-            if revision != (1 if previous is None else previous["revision"] + 1) or policy["approved"] != now:
+            if revision != (1 if previous is None else previous["revision"] + 1) or policy["approved"] != approved:
                 raise PublicationError("reviewed policy revision or approval time mismatch")
             if previous is not None:
                 differences = {key for key in _CHANGES if policy[key] != previous[key]}
@@ -628,35 +633,30 @@ class Publisher:
                       preview=c.decode(approval.preview))
         return self.resume(now, git)
 
-    def renew(self, approval: Approval, now):
+    def reserve_renewal(self, approval: Approval, now):
+        """Validate and sign one acknowledged preview, then commit its exact bytes."""
         if type(approval) is not Approval:
             raise PublicationError("renewal requires a confirmed preview")
         self._prepare("renewal", approval.request, now,
                       preview=c.decode(approval.preview))
+
+    def renew(self, approval: Approval, now):
+        self.reserve_renewal(approval, now)
         return self.resume(now)
 
     def change(self, review: Change, policy: dict, now):
         self._prepare("change", review, now, change=policy)
         return self.resume(now)
 
-    def _record_write(self, revision, name, unresolved):
-        current = c.decode(self.write_log.read_bytes()) if self.write_log.exists() else {}
-        writes = current["writes"] if current.get("revision") == revision else {}
-        writes[name] = unresolved
-        journal.save(self.write_log, dict(scope=self.scope, revision=revision, writes=writes))
-
-    def _write(self, revision, name, contents, guard, predecessor=None):
+    def _write(self, name, contents, guard, predecessor=None):
         try:
             got = self.store.get(name)
             if self.store.in_flight(name):
                 raise Indeterminate(f"outstanding request for {name}")
             if got == contents:
-                self._record_write(revision, name, False)
                 return
             if got != predecessor:
                 raise PublicationError(f"conflicting bytes at {name}")
-            guard()
-            self._record_write(revision, name, True)
             guard()
             self.store.put_metadata(name, contents)
         except OSError:
@@ -664,7 +664,6 @@ class Publisher:
             pass
         try:
             if self.store.get(name) == contents and not self.store.in_flight(name):
-                self._record_write(revision, name, False)
                 return
         except OSError:
             pass
@@ -676,19 +675,17 @@ class Publisher:
             return {name: self.numbered.reader.get(numbered_records.slot(revision) if name == TIMESTAMP else name)
                     for name in names}
         except (OSError, ValueError):
-            raise Indeterminate("numbered anonymous readback unavailable") from None
+            raise RetryablePublication("numbered anonymous readback unavailable") from None
 
-    def _write_numbered(self, revision, name, body, guard):
+    def _write_numbered(self, name, body, guard):
         # Repeated sends can remain outstanding. They target the same slot
         # with the same archived bytes. Visibility confirms the exact bytes
         # available now and makes no statement about outstanding requests.
         try:
             current = self.numbered.reader.get(name)
         except (OSError, ValueError):
-            raise Indeterminate(f"anonymous read unavailable for {name}") from None
+            raise RetryablePublication(f"anonymous read unavailable for {name}") from None
         if current is None:
-            guard()
-            self._record_write(revision, name, True)
             guard()
             try:
                 self.numbered.writer.put(name, body)
@@ -697,9 +694,9 @@ class Publisher:
             try:
                 current = self.numbered.reader.get(name)
             except (OSError, ValueError):
-                raise Indeterminate(f"write unconfirmed for {name}") from None
+                raise RetryablePublication(f"write unconfirmed for {name}") from None
         if current is None:
-            raise Indeterminate(f"write unconfirmed for {name}")
+            raise RetryablePublication(f"write unconfirmed for {name}")
         if current != body:
             raise PublicationError(f"conflicting bytes at {name}")
 
@@ -754,11 +751,15 @@ class Publisher:
         self._promotion_intent(revision, entry)
         git.verify(entry, "post")
 
-    def resume(self, now, git=None):
+    def resume(self, now, git=None, *, expected=None):
         with _serialized(self.path) as db:
             now = self._start(now)
             self._check_continuity(db)
             pending = self._row(db, _PENDING)
+            if expected is not None:
+                current = pending if pending is not None else self._row(db, _CONFIRMED)
+                if current is None or (current[0], c.digest(current[1])) != expected:
+                    raise PublicationError("publication differs from the exact renewal reservation")
             if pending is None:
                 head = self._row(db, _CONFIRMED)
                 if head is None or head[4] == _HISTORY:
@@ -816,20 +817,24 @@ class Publisher:
                     self._preflight(policy, guard())
                 guard()
                 if self.numbered is None:
-                    self._write(revision, name, batch[name], guard,
+                    self._write(name, batch[name], guard,
                                 predecessor if name == TIMESTAMP else None)
                 else:
-                    self._write_numbered(revision, name, batch[name], guard)
+                    self._write_numbered(name, batch[name], guard)
             public = (self.store.read_metadata() if self.numbered is None else
                       numbered_records.batch(revision, self._read_numbered(revision, raw)))
-            if any(public.get(name) != batch[name] for name in names):
-                raise Indeterminate("published batch failed anonymous readback")
+            for name in names:
+                if self.numbered is not None and public.get(name) is None:
+                    raise RetryablePublication("published batch failed anonymous readback")
+                if public.get(name) != batch[name]:
+                    raise Indeterminate("published batch failed anonymous readback")
             issued = guard()
             request = self.gate.issue(issued)
             try:
                 reply = self.observe(request, issued)
-            except (OSError, ValueError) as exc:
-                raise Indeterminate(f"independent observation failed: {exc}") from exc
+            except (OSError, ValueError):
+                guard()
+                raise RetryablePublication("independent observation failed") from None
             received = None
             failure = None
             try:
