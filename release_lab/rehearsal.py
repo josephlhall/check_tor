@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import contract as c, enrollment, gitpath, incidents, publisher, recovery
-from . import journal, publication, records as r, tufpath
+from . import journal, native, publication, records as r, tufpath
 from .demo import Draft
 from .upgrades import Reader, Source
 from .records import DAY, PLATFORM, START
@@ -94,7 +94,7 @@ class Snapshot:
 
     @property
     def url(self):
-        return self.profile["kit_origin"] + "/" + self.policy["locations"][0]["file_id"]
+        return native.kit_url(self.profile["kit_origin"], self.policy["locations"][0]["file_id"])
 
     @property
     def package(self):
@@ -498,7 +498,7 @@ class Channel:
     def stage_package(self, k, minimum):
         """Publish inert bytes on an independent exact-ID fixture channel."""
         _, package = self.owner.grant(k, minimum)
-        url = self.profile["kit_origin"] + "/" + self.owner.kit_id(k)
+        url = native.kit_url(self.profile["kit_origin"], self.owner.kit_id(k))
         c.require(self.packages.setdefault(url, package) == package, "conflicting kit ID")
         return url
 
@@ -519,11 +519,13 @@ class Channel:
         return k
 
     def preflight(self, policy, now):
+        def download(url):
+            raw = self.packages.get(url)
+            return enrollment.Download(url, 404 if raw is None else 200, raw)
+
         for location in policy["locations"]:
-            url = self.profile["kit_origin"] + "/" + location["file_id"]
-            c.require(url in self.packages, "kit unavailable at exact ID")
-            enrollment.validate_package(self.profile, self.owner.anchor, policy["kit"],
-                                        location["platform"], self.packages[url])
+            enrollment.download_package(self.profile, self.owner.anchor, policy,
+                                        location["platform"], download)
         c.require(self.installed(policy) >= policy["kit"]["body"]["minimum"],
                   "observer upgrade required")
         return True

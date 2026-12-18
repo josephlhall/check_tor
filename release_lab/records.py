@@ -8,7 +8,7 @@ import tarfile
 from copy import deepcopy
 
 from . import contract as c
-from . import tufpath
+from . import native, tufpath
 from .numbered import Numbered
 from .fixtures import DAY, pair
 
@@ -156,7 +156,7 @@ def policy(profile, raw, now, previous=None):
     for loc, asset in zip(locations, grant["assets"]):
         c.fields(loc, "platform file_id")
         c.require(loc["platform"] == asset["platform"], "platform mismatch")
-        c.matches(loc["file_id"], r"[A-Za-z0-9_-]{1,200}", "file ID")
+        native.kit_url(profile["kit_origin"], loc["file_id"])
     if previous is not None:
         _identity(profile, previous, "policy-v2")
         delta = p["revision"] - previous["revision"]

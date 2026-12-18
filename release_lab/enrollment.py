@@ -8,14 +8,14 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from . import contract as c
-from . import journal, records as r
+from . import journal, native, records as r
 
 
 REQUIRED = frozenset({"profile.json", "root.json", "checker", "ssh", "instructions.txt"})
 MANIFEST = "manifest.json"
 DEPENDENCY = re.compile(r"dep-[a-z0-9][a-z0-9._-]{0,95}")
 BLOCK = tarfile.BLOCKSIZE
-MAX_PACKAGE = 128 * 1024 * 1024
+MAX_PACKAGE = native.MAX_PACKAGE
 MAX_FILE = 64 * 1024 * 1024
 
 
@@ -72,6 +72,10 @@ def validate_package(profile, anchor, envelope, platform, raw):
     c.require(type(raw) is bytes and 0 < len(raw) <= MAX_PACKAGE
               and len(raw) == asset["size"], "package size")
     c.require(r.H(raw) == asset["sha384"], "package digest")
+    return _package_members(profile, anchor, grant, asset, platform, raw)
+
+
+def _package_members(profile, anchor, grant, asset, platform, raw):
     files = _members(raw)
     manifest_raw = files.pop(MANIFEST)
     c.require(r.H(manifest_raw) == asset["manifest"], "manifest digest")
@@ -147,7 +151,7 @@ def _handoff(request, current, observed):
     return dict(kind="handoff-v1", **r.scope(current.profile), request=r.H(request),
                 observed=observed, status="check", authority=r.H(c.encode(current.profile)),
                 platform=platform, kit=grant["revision"], package=asset["sha384"],
-                size=asset["size"], url=current.profile["kit_origin"] + "/" + location["file_id"],
+                size=asset["size"], url=native.kit_url(current.profile["kit_origin"], location["file_id"]),
                 revision=current.policy["revision"], policy=r.H(c.encode(current.policy)),
                 deadline=current.deadline, transitions=[r.H(raw) for raw in current.transitions])
 
@@ -175,6 +179,20 @@ class Download:
     raw: bytes | None = None
     authenticated: bool = True
     redirected: bool = False
+    file_id: str | None = None
+
+
+def download_package(profile, anchor, policy, platform, transport):
+    """Download and validate a policy-bound package before staging or preflight."""
+    grant = r.kit(profile, policy["kit"])
+    asset = next((item for item in grant["assets"] if item["platform"] == platform), None)
+    location = next((item for item in policy["locations"] if item["platform"] == platform), None)
+    c.require(asset is not None and location is not None, "missing platform asset or locator")
+    c.require(callable(transport), "exact kit package unavailable")
+    endpoint, file_id = profile["kit_origin"], location["file_id"]
+    result = transport(native.kit_url(endpoint, file_id))
+    raw = native.check_download(endpoint, file_id, asset["size"], asset["sha384"], result)
+    return _package_members(profile, anchor, grant, asset, platform, raw)
 
 
 @dataclass(frozen=True)
@@ -243,15 +261,8 @@ class Exchange:
                   "handoff disagrees with authenticated decision")
         c.require(introduction == Introduction(body["url"], body["authority"], body["package"]),
                   "independent introduction mismatch")
-        result = transport(body["url"])
-        c.require(isinstance(result, Download) and type(result.status) is int
-                  and result.status == 200 and result.url == body["url"]
-                  and result.authenticated is True and result.redirected is False, "exact package ID unavailable")
-        c.require(type(result.raw) is bytes and len(result.raw) == body["size"]
-                  and 0 < len(result.raw) <= MAX_PACKAGE
-                  and r.H(result.raw) == introduction.package, "introduced package mismatch")
-        files = validate_package(current.profile, current.anchor, current.policy["kit"],
-                                 ask["platform"], result.raw)
+        files = download_package(current.profile, current.anchor, current.policy,
+                                 ask["platform"], transport)
         self._staged = Staged(request, reply, now, ask["platform"], MappingProxyType(files))
         return self._staged
 
