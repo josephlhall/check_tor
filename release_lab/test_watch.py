@@ -1,11 +1,13 @@
 """Offline forced-command and shared observer-state controls."""
 
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-from . import channel, contract as c, local_peer, numbered, observer, records as r
+from . import channel, local_peer, numbered, observer
+from . import contract as c
+from . import records as r
 
 
 class Process(unittest.TestCase):

@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 from . import contract as c
-from . import kits, records as r
+from . import kits
+from . import records as r
 
 
 def fixture_package(owner, revision, minimum, plan):

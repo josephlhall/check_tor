@@ -1,16 +1,17 @@
 """End-to-end supervised operations with installed Python and synthetic local peers."""
 
-from dataclasses import asdict, replace
 import os
-from pathlib import Path
 import shutil
+from dataclasses import asdict, replace
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic_ns
 from unittest import TestCase
 
 from . import contract as c
-from . import gitpath, installed_reader as reader, kits, local_peer, native, numbered, records as r
-from . import recovery, tufpath
+from . import gitpath, kits, local_peer, native, numbered, recovery, tufpath
+from . import installed_reader as reader
+from . import records as r
 from .test_kits import fixture_package
 
 

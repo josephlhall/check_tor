@@ -777,7 +777,7 @@ def exercise(folder, git, owner, emit):
         done.add(case)
 
     channel = Channel(folder / "g1", owner)
-    first = channel.release(git, START)
+    channel.release(git, START)
     publication_cases(folder, channel, passed)
     late = fork_channel(folder / "late", channel)
     channel.renew(START + WEEK - 3600)

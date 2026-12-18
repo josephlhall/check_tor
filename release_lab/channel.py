@@ -1,16 +1,17 @@
 """One request over a restricted SSH session and direct read-only HTTPS."""
 
-from dataclasses import dataclass
-from http.client import HTTPSConnection, HTTPException
-from ipaddress import IPv6Address
 import os
-from pathlib import Path
 import selectors
 import subprocess
+from dataclasses import dataclass
+from http.client import HTTPException, HTTPSConnection
+from ipaddress import IPv6Address
+from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from . import contract as c, observer, wire
+from . import contract as c
+from . import observer, wire
 
 
 def https(request, *, timeout, max_bytes, connection=HTTPSConnection):

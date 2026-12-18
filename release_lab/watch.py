@@ -1,13 +1,14 @@
 """Restricted observer entry point. Provision local trust and history separately."""
 
-from contextlib import contextmanager
 import fcntl
-from pathlib import Path
 import signal
 import sys
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
-from . import channel, contract as c, evidence, journal, native, numbered, observer, records, tufpath
+from . import channel, evidence, journal, native, numbered, observer, records, tufpath
+from . import contract as c
 
 CONFIG = Path("/etc/release-observer")
 STATE = Path("/var/lib/release-observer")

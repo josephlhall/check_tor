@@ -5,17 +5,16 @@ check their separately provisioned role on each authorization and can upload
 only to that role. Publication ordering and settlement belong to the caller.
 """
 
-from base64 import b64encode
-from dataclasses import dataclass, field
 import hashlib
 import json
 import math
 import re
+from base64 import b64encode
+from dataclasses import dataclass, field
 from time import monotonic
 from urllib.parse import quote
 
 from .wire import Request, header, send
-
 
 KIT_PATH = "/b2api/v2/b2_download_file_by_id"
 AUTHORIZE = "https://api.backblazeb2.com/b2api/v2/b2_authorize_account"

@@ -1,12 +1,13 @@
 """Portable alert cadence with an independent synthetic silence detector."""
 
-from dataclasses import replace
-from pathlib import Path
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
-from . import journal, local_peer, numbered, observer, records as r, schedule, wire
+from . import journal, local_peer, numbered, observer, schedule, wire
+from . import records as r
 from .test_observer import at
 
 EVENTS = ("withdrawal", "observation", "renewal")

@@ -5,11 +5,12 @@ untrusted HTTP service. No signing keys or writer credentials enter the child.
 """
 
 import os
-from pathlib import Path
 import stat
 import sys
+from pathlib import Path
 
-from . import channel, contract as c, incidents, journal, native, observer, records, watch, wire
+from . import channel, incidents, journal, native, observer, records, watch, wire
+from . import contract as c
 
 RESOLVERS = ("https://first.invalid/dns-query", "https://second.invalid/dns-query")
 

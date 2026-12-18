@@ -4,7 +4,8 @@ from base64 import b64encode
 from collections import Counter
 from urllib.parse import urlsplit
 
-from . import contract as c, local_peer, local_tls, native, wire
+from . import contract as c
+from . import local_peer, local_tls, native, wire
 
 _API = "https://api000.backblazeb2.com"
 _UPLOAD = "https://pod-fixture.backblazeb2.com/b2api/v2/b2_upload_file/bucket/"

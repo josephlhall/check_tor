@@ -1,16 +1,26 @@
 """Supervised Candidate 02 reader using installed code and local synthetic sources."""
 
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass
 import fcntl
 import os
-from pathlib import Path
 import sys
 import tempfile
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from time import monotonic_ns
 
 from . import contract as c
-from . import enrollment, evidence, journal, kits, local_peer, native, numbered, recovery, upgrades
+from . import (
+    enrollment,
+    evidence,
+    journal,
+    kits,
+    local_peer,
+    native,
+    numbered,
+    recovery,
+    upgrades,
+)
 from . import records as r
 
 # The local pipe can carry up to 16 adjacent recovery links with two

@@ -1,9 +1,9 @@
 """Bounded wire-format incident observations for the offline release lab."""
 
-from functools import partial
 import re
+from collections.abc import Callable
+from functools import partial
 from struct import Struct
-from typing import Callable
 from urllib.parse import urlsplit
 
 from . import incidents

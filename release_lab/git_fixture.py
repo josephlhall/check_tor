@@ -1,11 +1,12 @@
 """Disposable signed Git objects and durable synthetic release hosting."""
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
-from . import contract as c, gitpath, journal
+from . import contract as c
+from . import gitpath, journal
 from .publisher import PublicationError, _serialized
 
 

@@ -1,11 +1,11 @@
 """One-use HTTPS transactions over private socket pairs. Never bind or resolve."""
 
+import socket
+import ssl
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-import socket
-import ssl
 from tempfile import TemporaryDirectory
 from threading import Thread
 

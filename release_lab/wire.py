@@ -1,10 +1,9 @@
 """Bounded HTTP exchange contract for injectable release lab transports."""
 
-from dataclasses import dataclass, field
 import math
 import re
+from dataclasses import dataclass, field
 from time import monotonic
-
 
 _TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
 

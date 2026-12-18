@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 
-from . import channel, contract as c, observer, records, wire
+from . import channel, observer, records, wire
+from . import contract as c
 
 
 @dataclass(frozen=True)

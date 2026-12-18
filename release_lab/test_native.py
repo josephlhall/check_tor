@@ -1,16 +1,15 @@
 """Offline request vectors and failure controls for Native B2 I/O."""
 
-from dataclasses import replace
 import hashlib
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from . import enrollment, incidents, native, records, wire
 from .upgrades import Reader
-
 
 PROFILE = {
     "project": "quince",

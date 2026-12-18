@@ -27,10 +27,13 @@ class Limits:
     seconds: int = 60
 
 
+DEFAULT_LIMITS = Limits()
+
+
 class Numbered:
     """One origin per validated profile. get returns None only for direct absence."""
 
-    def __init__(self, profile, get, floor=1, *, limits=Limits(), clock=monotonic):
+    def __init__(self, profile, get, floor=1, *, limits=DEFAULT_LIMITS, clock=monotonic):
         c.integer(floor)
         for value in (limits.requests, limits.size, limits.seconds):
             c.integer(value)

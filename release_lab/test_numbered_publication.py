@@ -1,14 +1,16 @@
 """Numbered publication with disposable Git and offline provider failures."""
 
-from dataclasses import replace
 import os
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
-from . import contract as c, incidents, journal, numbered, observer, publication as p, records
+from . import contract as c
+from . import incidents, journal, numbered, observer, records
+from . import publication as p
 from .git_fixture import LocalGitRelease
 from .publisher import EmergencyStop, NumberedStop
 from .test_publisher import FixtureGit, ObservedStore

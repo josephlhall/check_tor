@@ -3,18 +3,32 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import resource
 import shutil
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import contract as c, enrollment, journal, kits, local_peer, local_storage
-from . import native, numbered, observer, publication as p, publisher, records as r, recovery, schedule
+from . import contract as c
+from . import (
+    enrollment,
+    journal,
+    kits,
+    local_peer,
+    local_storage,
+    native,
+    numbered,
+    observer,
+    publisher,
+    recovery,
+    schedule,
+)
+from . import publication as p
+from . import records as r
 from .git_fixture import LocalGitRelease
 from .rehearsal import V1, V2, WEEK, refused
 from .test_kits import fixture_package
-from .test_schedule import Provider, URLS
+from .test_schedule import URLS, Provider
 
 RENEW = r.START + WEEK - 3600
 

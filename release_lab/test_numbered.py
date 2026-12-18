@@ -1,10 +1,13 @@
 """Discovery controls. All records and clocks are synthetic."""
 
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
-from . import contract as c, numbered, records as r, tufpath as tuf
+from . import contract as c
+from . import numbered
+from . import records as r
+from . import tufpath as tuf
 
 
 class Discovery(unittest.TestCase):

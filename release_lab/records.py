@@ -3,7 +3,6 @@
 import base64
 import hashlib
 import io
-import re
 import tarfile
 from copy import deepcopy
 

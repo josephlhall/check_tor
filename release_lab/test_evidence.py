@@ -1,10 +1,10 @@
 """Offline HTTPS wire fixtures for the common incident decision path."""
 
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 
 from . import contract as c
