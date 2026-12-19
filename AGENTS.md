@@ -26,3 +26,20 @@ to this repository. Explain research context using reviewed public facts or
 synthetic examples. Avoid unexplained downstream project/study names and private
 links, paths, or operational details. Preserve historical methods and distinguish
 observations from proposed experiments.
+
+The sole maintainer controls the source and release infrastructure. The goal
+of post-quantum release signing is to let users authenticate a chosen release
+independently of GitHub before running its code. Follow `RELEASING.md` for
+production releases. A successful rehearsal does not authorize publication.
+
+Use maintained libraries and tools for standardized cryptographic algorithms.
+Check that signers and verifiers interoperate across supported versions and
+that migrations preserve existing verification guarantees. Prefer procedures
+one maintainer can sustain for distributing public keys independently of the
+release host, rotating or revoking keys, and recovering after loss.
+
+Use disposable keys and synthetic releases for offline correctness tests,
+with published test vectors where applicable. Keep production signing
+credentials and operations out of development and rehearsals. If a step is
+blocked, identify the specific operation and reason, then continue independent
+work within the authorized scope.
