@@ -17,6 +17,16 @@ from . import records as r
 from .test_kits import fixture_package
 
 
+class SupervisionClockTests(TestCase):
+    def test_elapsed_time_across_zero(self):
+        with patch.object(reader, "monotonic_ns", return_value=2_000_000_000):
+            self.assertEqual(reader._clock(r.START, -598_000_000_000)(), r.START + 600)
+            self.assertEqual(reader._clock(r.START, 0)(), r.START + 2)
+            for start in (True, 0.5, -(2**63) - 1, 2_000_000_001):
+                with self.subTest(start=start), self.assertRaisesRegex(ValueError, "invalid supervision timer"):
+                    reader._clock(r.START, start)
+
+
 class InstalledReaderChecks(TestCase):
     def setUp(self):
         inputs = os.environ.get("LAB_KIT_INPUTS")

@@ -5,7 +5,7 @@ import unittest
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import contract as c, local_peer, numbered, renewal, schedule
+from . import contract as c, local_peer, numbered, observer, renewal, schedule
 from . import publication as p
 from .test_numbered_publication import Interrupted, R2, Scenario
 from .test_schedule import Provider
@@ -43,6 +43,19 @@ class GuidedRenewalTests(unittest.TestCase):
     def run_renewal(self, pub, **options):
         deadline = R2 + self.scenario.profile["lifetime"]
         return renewal.run(pub, deadline, self.approve, self.checks, wait=self.wait, **options)
+
+    def test_saturday_approval_then_tuesday_renewal(self):
+        # The fixture's R2 is Tuesday at 09:00 New York time.
+        saturday = R2 - 3 * 86400
+        monitor = observer.Monitor(self.scenario.home / "week.db", self.scenario.profile, saturday)
+        for index, when in enumerate((saturday, R2, R2 + 7 * 86400), start=2):
+            self.now = self.provider.now = when
+            policy = renewal.run(self.open(), when + 216 * 3600, self.approve, self.checks)
+            self.assertEqual((policy["revision"], policy["approved"], policy["expires"]),
+                             (index, when, when + 216 * 3600))
+            monitor.sample(self.scenario.latest(when + 15))
+            self.assertNotIn("missed", monitor.status(when + 3600).alerts)
+        self.assertEqual(len(self.reviewed), 3)
 
     def test_busy_observer_and_lost_response_use_fresh_challenges_with_one_review(self):
         requested = []

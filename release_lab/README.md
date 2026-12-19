@@ -4,6 +4,10 @@ This is a review fixture for maintainers. It signs synthetic source releases, ve
 an exact Git checkout and demonstrates withdrawal and recovery. It cannot install
 or authorize a real release. The scanner has no dependency on this lab.
 
+For the prospective [reader command](INSTALLED-READER.md), the offline
+tests use synthetic sources. Only a separately built public reader uses
+live HTTPS and Git. No public reader has been commissioned.
+
 ## Candidate 02
 
 For the integrated numbered-publication exercise, use the

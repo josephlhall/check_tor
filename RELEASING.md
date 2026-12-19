@@ -1,10 +1,17 @@
 # Releasing check_tor
 
-Release the reviewed `main` commit after both jobs in the **Offline tests**
-workflow pass for that commit. A release consists of an annotated Git tag
-and a GitHub Release. Users receive the repository source, so leave
-generated packages and archives out of the release assets. If a tag is
-intended only as a source checkpoint, record that decision before tagging.
+Release the reviewed `main` commit after the checks for that exact commit
+pass. A release consists of an annotated Git tag and a GitHub Release. Users
+receive the repository source, so leave generated packages and archives out
+of the release assets. If a tag is intended only as a source checkpoint,
+record that decision before tagging.
+
+Use the [unsigned procedure](#publish-an-unsigned-release) until the maintainer
+explicitly adopts release authentication and names the first covered version.
+The [covered-release procedure](#publish-a-covered-release) is the candidate
+for rehearsal and subsequent adoption. Rehearsal uses disposable keys and
+synthetic releases. Obtain separate authorization for external trials and for
+the first production release.
 
 ## Choose the version
 
@@ -65,8 +72,9 @@ test "$release_commit" = "$(git rev-parse origin/main)"
 
 Find the **Offline tests** run for this commit. Set `run_id` to the ID
 shown by `gh run list`. Check that the `ubuntu-latest` and `macos-latest`
-jobs both succeeded. Wait to publish if either job is missing, pending,
-or unsuccessful.
+jobs both succeeded. For covered releases, also require **Reference lab**
+to succeed in that exact-commit run. Wait if any required job is missing,
+skipped, pending, or unsuccessful.
 
 ```zsh
 gh run list \
@@ -79,7 +87,15 @@ run_id=123456789
 gh run view "$run_id" --repo josephlhall/check_tor
 ```
 
-## Publish
+**Reference lab** tests the measurement reference environment in
+`reference-lab/`. For a covered release, also run the separate
+[release authentication suite](release_lab/README.md#reproduce-the-exercise)
+on the exact release commit with the reviewed tools and disposable keys.
+Require all controls to pass without skips. Record the full commit, workflow
+run, required job results and authentication suite result with the release
+review.
+
+## Publish an unsigned release
 
 Enter the chosen release tag. Create an annotated tag on `release_commit`
 and confirm it resolves to that SHA.
@@ -128,7 +144,7 @@ test "$remote_commit" = "$release_commit"
 gh release view "$version" --repo josephlhall/check_tor --json tagName,isDraft,url
 ```
 
-## Recover from a failed release
+### Recover an unsigned release
 
 If a tag points to the wrong commit and is still local, delete it with
 `git tag --delete "$version"` and recreate it on the validated commit.
@@ -140,3 +156,165 @@ as a new patch version.
 
 If the tag push succeeded but GitHub Release creation failed, fix the
 publication problem and rerun `gh release create` for the same tag.
+
+## Publish a covered release
+
+### Authorize the candidate
+
+Before the first covered release, qualify the reviewed procedure and tools on
+clean macOS, Ubuntu, Debian 12 and Debian 13 systems, including native x86-64
+Debian 12. Exercise the exact Git verification controls and the independently
+authenticated installation and recovery paths. Repeat the procedure through a
+separately authorized disposable GitHub release. Record sanitized results,
+operator effort, open gaps, and the accepted exposure and outage limits.
+Reassess the release version under the SemVer policy above and obtain explicit
+adoption and production release approval. Leave existing unsigned tags intact.
+
+Confirm the approved deployment's independent installation reference, verifier
+kits, trust authorities, observer, alert delivery and recovery access before
+enabling it. Keep approval and signing authority, the independent installation
+reference and recovery custody outside GitHub's control. Use one active
+publisher and separate routine, emergency and recovery privileges. Recheck the
+actual permissions before enabling writes. The [release lab](release_lab/README.md)
+exercises these controls with fixtures. Use the separately qualified deployment
+procedure for live operations.
+
+For each release, the maintainer reviews the version, project, full commit ID,
+checks, kit, authorized locations, predecessor policy and intended changes.
+Read the publisher journal, independent continuity evidence and incident
+history. Resolve any outstanding reservation, hold or discrepancy before
+proceeding. Record explicit approval and signing intent before creating a tag.
+Record the actual approval time and the earliest applicable deadline. A workflow
+event, passing CI or a draft on GitHub supplies no maintainer approval.
+
+### Sign and publish
+
+Use the project identifier pinned in the independent introduction. The
+candidate uses `check-tor` for the `josephlhall/check_tor` repository.
+The verifier rejects underscores in project identifiers. Never infer the
+identifier from the repository name. The signed annotation must contain
+exactly `Release <project> <version>` followed by one newline before the SSH
+signature. For example, a rehearsal of `v1.12.0` uses
+`Release check-tor v1.12.0`. Keep the release notes in the GitHub draft.
+
+1. **Sign and verify locally.** Create an annotated `vMAJOR.MINOR.PATCH` tag on
+   the reviewed commit with the dedicated, passphrase-protected OpenSSH
+   `ssh-mldsa44-ed25519` release key. Keep the key separate from Git transport
+   credentials and out of CI. Use a controlled Git environment and the approved
+   hybrid-capable signer and verifier. Disable local object replacements and
+   alternative signature backends, including OpenPGP and X.509. Verify by full
+   tag object ID. Require a successful verifier exit status, both signature
+   components and the exact authorized signer. Compare the project, embedded
+   version and direct commit target with the reviewed selection. Record the
+   full tag object ID and full commit ID together.
+2. **Reserve the signed decision.** Bind the project, version, authorized signer,
+   exact tag and direct commit IDs to the independent release policy. Confirm
+   the signed policy and effective deadline match the reviewed decision. Preserve
+   the exact signed bytes, reserved revision, policy digest, intended GitHub
+   release association and publication intent in the journal and independent
+   archive before sending anything. Stop if the deadline or decision changes.
+3. **Push only the verified tag and inspect the draft.** Push the fully qualified
+   tag ref and create a GitHub draft against that existing tag. The
+   `--verify-tag` flag checks that the tag exists on the remote. It does
+   not authenticate its signature.
+   Fetch the tag into a fresh clone without checking out source. Verify
+   the exact object and its direct commit using the same release controls.
+   Confirm the intended repository, tag, draft status, title and release notes.
+   Stop if the ref, object, signature, commit or draft association differs
+   from the recorded intent.
+4. **Confirm the independent publication before promoting the draft.** Publish
+   the reserved numbered batch, dependencies first and timestamp last. Check
+   for expiry and emergency signals before signing, sending the timestamp,
+   promoting the draft and recording completion. Require exact anonymous
+   readback and a fresh, authenticated challenge receipt from the independent
+   observer on a separate network. Match the revision, policy digest and
+   deadline to the reservation. An observer receipt confirms the policy view.
+   Check the GitHub release state separately.
+5. **Read back the published release.** Confirm the expected GitHub release is
+   published, then fetch from a fresh clone without checking out source.
+   Use the independently authenticated reader procedure to verify the exact
+   tag object, check out the full approved commit ID detached and confirm
+   `HEAD` and a clean checkout. Record the results with the release evidence.
+   Treat any post-promotion mismatch as an incident.
+
+### Renew and monitor
+
+The first approval can happen on any day. Renew on the next Tuesday from
+08:00 to 10:00 America/New_York, even if the first approval still has time
+left. Continue weekly in that window. Each renewal starts its own lifetime.
+If the current deadline falls sooner, act before that deadline. For a
+quiet renewal, review the previous policy, proposed policy
+digest, actual approval time, earliest expiry and latest independent observation.
+One supervised decision suffices for an unchanged release list. Review any
+material policy, signer, kit or location change explicitly, including its
+new full policy digest. Confirm new kits and locations and observer readiness
+before raising installation requirements. Check the independent page against
+each new reader digest and kit location. Rehearse both fresh enrollment and
+`upgrade` followed by `verify` from the previous kit. Never pre-sign future
+approvals.
+
+An approval expires at the earlier of its own deadline and applicable signed
+metadata expirations. Its deadline is at most 216 hours after actual approval.
+A new timestamp cannot extend it. A reader who misses every withdrawal signal
+can still accept an outstanding approval until its effective expiry, assuming
+an accurate clock, uncompromised approval authority and no further approvals.
+A missed Tuesday can cause an outage of about five days before the following
+Tuesday, with a longer outage if metadata expires earlier or recovery is
+delayed. Accept the outage when the checks needed for renewal cannot be
+completed safely.
+
+Monitor missed renewal, silence, impending expiry, expiry, unresolved
+publication and withdrawal separately. Check operator receipt as well as
+notification acceptance. Shared notification infrastructure can hide both
+channels. A missing observation or delivery gap requires investigation and
+cannot extend permission. Exercise the missed renewal and first real
+scheduled renewal before treating the schedule as reliable.
+
+### Resume, withdraw and recover
+
+- **Interrupted publication.** Reopen the original journal, independent
+  history and exact signed archive. If a local tag already exists, verify it
+  against the recorded intent before using it. Investigate signing failures
+  before retrying any step. If a push, draft creation or promotion may have
+  succeeded, read the remote state and exact objects before retrying. Resume
+  only the original unexpired reservation with the same bytes and revision,
+  repeating the relevant public checks and obtaining a fresh observer receipt.
+  Stop on a mismatch, a continuity gap or an unresolved competing write.
+  Preserve reviewed commits and pushed tags. Use a new reviewed version when
+  a published version's source needs a fix.
+- **Expiry with uncertain publication.** Keep the reservation blocked and
+  preserve the evidence. Historical reconciliation needs an independently
+  authenticated archive, exact public readback and affirmative settlement of
+  outstanding writes. An older visible timestamp or a successful retry
+  supplies no settlement proof. If settlement cannot be established, keep the
+  generation blocked and use supervised recovery. An expired approval cannot
+  authorize publication. Review a successor separately and explicitly deny
+  an unresolved release before resuming routine renewal.
+- **Withdrawal.** Stop routine decisions. Use the separate emergency path to
+  activate the pre-signed generation stop and its validating DNS hold.
+  Preserve independent incident evidence and the exact stop. Verify the notice
+  on fresh anonymous readback and confirm both expected DNS commitments with
+  fresh results from the validating peers before acknowledging delivery. A
+  remembered observer refusal can block work but cannot prove current
+  delivery. Record partial delivery and alert the maintainer while any
+  check is unresolved. A validated hold
+  blocks installation while unresolved. A verified stop retires the
+  generation even during a DNS outage. A late write, renewal or disappearance
+  of the public signal cannot clear a remembered withdrawal.
+- **Loss, compromise or restoration.** Pause for supervised recovery when
+  publisher or observer state is missing, known restored or suspect, or a
+  signer, key or role is compromised. Establish the current state against
+  independently retained evidence, including archives, incident records and
+  the current authenticated checkpoint. Use the independent recovery authority
+  to authorize replacement keys or a new generation as required. Keep
+  withdrawal and denial history through any transition and verify the reader
+  and publisher both enforce it before resuming. Joint rollback or suppression
+  of all evidence can conceal an event. Routine publication cannot resolve
+  that uncertainty.
+
+Use the [publication rehearsal](release_lab/NUMBERED-PUBLICATION.md) to exercise
+interruption and settlement. Record elapsed operator time, approvals, key
+prompts, transfers, notification receipt and recovery effort. Rehearse signer
+replacement, compromised roles, independent root recovery, restored state and
+algorithm transitions. Show that withdrawal survives routine operations before
+making the adoption decision.

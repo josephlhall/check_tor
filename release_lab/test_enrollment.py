@@ -5,6 +5,7 @@ from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from . import contract as c
 from . import enrollment as e
@@ -74,6 +75,17 @@ class EnrollmentTests(TestCase):
         self.assertEqual(state["policy"], self.policy)
         with self.assertRaises(ValueError):
             self.exchange.request("enroll", r.PLATFORM, self.now)
+
+    def test_prior_incident_takes_precedence_over_foreign_metadata(self):
+        current = r.scope(self.authority.profile)["profile"]
+        previous = "a" * 64
+        cache = self.reader.folder / f"tuf-v2-{previous}"
+        stop = self.reader.folder / f"stop-v2-{previous}"
+        for markers in ((cache, stop), (stop, cache)):
+            with self.subTest(first=markers[0].name):
+                with patch.object(Path, "iterdir", return_value=iter(markers)):
+                    with self.assertRaisesRegex(ValueError, "prior incident requires independent recovery"):
+                        self.reader._require_first_use(current, public=True)
 
     def test_commit_requires_resolution_of_prior_incident(self):
         staged = self.stage(*self.offer())
