@@ -1,0 +1,175 @@
+"""Isolated reader sessions with no repository code on the caller's import path."""
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from . import channel, gitpath, installed_reader, kits, local_peer, native, numbered, reader_cli
+from . import contract as c
+from . import records as r
+from .test_kits import fixture_package
+
+
+def prepare(folder, plan, ssh):
+    site = folder / "rehearsal-site"
+    public = site / "public"
+    public.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, entry = gitpath.make_fixture(Path(tmp) / "git", "quince", "v1.0.0", ssh)
+        shutil.copytree(repo / ".git", site / "repository")
+    now = int(time.time())
+    owner = r.Authority(signers=[entry["signer"]], now=now)
+    local_peer.origins(owner)
+    profile = owner.profile
+    raw, grant, verified = fixture_package(owner, 1, 1, plan)
+    owner._grants[1, 1] = c.decode(grant), raw
+    policy = owner.policy(now, entries=[entry])
+    policy["locations"][0]["platform"] = plan["platform"]
+    for name, data in numbered.batch(1, owner.publish(policy)).items():
+        (public / name).write_bytes(data)
+    file_id = policy["locations"][0]["file_id"]
+    (public / ("kit-" + file_id)).write_bytes(raw)
+    trust = installed_reader.Trust("quince", r.H(c.encode(profile)), profile["git_origin"],
+                                   profile["metadata_origin"], profile["stop_origin"], profile["kit_origin"])
+    intro = installed_reader.PublicIntroduction(
+        1, 1, r.H(raw), native.kit_url(profile["kit_origin"], file_id), r.H(verified.files["checker"]))
+    return verified, trust, intro, entry, owner, policy
+
+
+class ReaderCommandTests(unittest.TestCase):
+    def test_linux_bootstrap_before_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "reader.pyz"
+            with zipfile.ZipFile(app, "w") as archive:
+                abi = f"cp{sys.version_info.major}{sys.version_info.minor}"
+                archive.writestr("runtime", f"linux-{os.uname().machine}-{abi}")
+                archive.writestr("__main__.py", reader_cli._MAIN)
+            script = """import os, runpy, sys, zipfile
+from unittest.mock import patch
+sys.platform = "linux"
+value = {"missing": None, "invalid": ValueError(), "error": OSError()}.get(sys.argv[2], sys.argv[2])
+with patch.object(os, "confstr", side_effect=[value]), patch.object(
+        zipfile.ZipFile, "extractall", side_effect=SystemExit("extraction reached")):
+    runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+            for libc in ("glibc 2.35", "missing", "invalid", "error", "glibc 2.36"):
+                with self.subTest(libc=libc):
+                    result = subprocess.run([sys.executable, "-ISB", "-c", script, app, libc],
+                                            text=True, capture_output=True, timeout=20)
+                    self.assertEqual(result.returncode, 1)
+                    expected = "extraction reached" if libc == "glibc 2.36" else "REFUSED unsupported kit libc"
+                    self.assertEqual(result.stderr.strip(), expected)
+
+    def test_retry_instructions(self):
+        errors = {
+            "public enrollment expired": "independent instructions",
+            "public enrollment selection mismatch": "independent instructions",
+            "could not fetch the selected Git tag": "retry verify",
+        }
+        for message, hint in errors.items():
+            with self.subTest(message=message), patch.object(sys, "stderr", io.StringIO()) as output, \
+                    patch.object(sys, "argv", ["reader.pyz", "first", "v1.0.0", "dest"]), \
+                    patch.object(reader_cli, "run", side_effect=ValueError(message)):
+                with self.assertRaises(SystemExit) as exit_code:
+                    reader_cli.main(None)
+                self.assertEqual(exit_code.exception.code, 1)
+                self.assertTrue(output.getvalue().startswith("REFUSED " + message + "\n"))
+                self.assertIn(hint, output.getvalue())
+
+    def test_upgrade_takes_no_checkout_arguments(self):
+        with patch.object(sys, "argv", ["reader.pyz", "upgrade", "v1.0.0", "dest"]), \
+                patch.object(sys, "stderr", io.StringIO()), patch.object(reader_cli, "run") as run:
+            with self.assertRaises(SystemExit) as exit_code:
+                reader_cli.main(None)
+            self.assertEqual(exit_code.exception.code, 2)
+            run.assert_not_called()
+
+    def test_exact_git_request(self):
+        with patch.object(subprocess, "run") as call:
+            reader_cli._fetch(Path("/tmp"), "https://git.example.org/source", "v1.0.0")
+        args, kwargs = call.call_args
+        self.assertEqual(args[0][-2:], ["https://git.example.org/source",
+                                       "refs/tags/v1.0.0:refs/tags/v1.0.0"])
+        self.assertIn("http.followRedirects=false", args[0])
+        self.assertEqual(kwargs["env"]["GIT_ALLOW_PROTOCOL"], "https")
+
+    @unittest.skipUnless(os.environ.get("LAB_KIT_INPUTS"), "requires measured kit inputs")
+    def test_first_and_return(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        plan = kits.read_plan(os.environ["LAB_KIT_INPUTS"])
+        ssh = folder / "ssh"
+        ssh.write_bytes(kits._measured(plan["inputs"]["ssh"]))
+        ssh.chmod(0o700)
+        verified, trust, intro, entry, owner, policy = prepare(folder, plan, ssh)
+        app = folder / "reader.pyz"
+        with self.assertRaisesRegex(ValueError, "source mode"):
+            reader_cli.build(app, verified, trust, intro)
+        with self.assertRaisesRegex(ValueError, "archive pin"):
+            reader_cli.build(app, verified, trust, replace(intro, archive_sha384="0" * 96),
+                             rehearsal=True)
+        authority = installed_reader.Authority(verified.files["profile.json"],
+                                             verified.files["root.json"], trust)
+        with patch.object(channel, "https", side_effect=OSError) as exchange:
+            direct = installed_reader._Channels(authority, None)
+            with self.assertRaises(OSError):
+                direct.native.notice()
+            self.assertEqual(exchange.call_args.args[0].url, trust.stop_origin + "/stop.json")
+        digest = reader_cli.build(app, verified, trust, intro, rehearsal=True)
+        self.assertEqual(r.H(app.read_bytes()), digest)
+
+        def check(action, name, *, version="v1.0.0", refusal=None):
+            dest = folder / name
+            args = [] if action == "upgrade" else [version, dest]
+            result = subprocess.run([sys.executable, "-ISB", app, action, *args],
+                                    cwd=folder, env=dict(HOME=str(folder), PATH="/usr/bin:/bin"),
+                                    capture_output=True, text=True, timeout=120)
+            if refusal:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("REFUSED " + refusal, result.stderr)
+                self.assertFalse(dest.exists())
+                if refusal == "authenticated kit update required":
+                    self.assertIn("Run upgrade", result.stderr)
+            elif action == "upgrade":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "TEST ONLY quince revision 2")
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("TEST ONLY quince v1.0.0 " + entry["commit"], result.stdout)
+                self.assertEqual((dest / ".git/HEAD").read_text().strip(), entry["commit"])
+                self.assertEqual((dest / "README.md").read_text(), "# Synthetic project quince\n")
+
+        check("first", "one")
+        check("first", "duplicate", refusal="existing reader requires independent recovery")
+        check("verify", "wrong", version="v2.0.0", refusal="unapproved version")
+        check("verify", "two")
+        notice = folder / "rehearsal-site/public/stop.json"
+        raw, grant, _ = fixture_package(owner, 2, 2, plan)
+        owner._grants[2, 2] = c.decode(grant), raw
+        change = owner.policy(int(time.time()), policy, k=2, minimum=2)
+        change["locations"][0]["platform"] = plan["platform"]
+        for name, data in numbered.batch(2, owner.publish(change)).items():
+            (notice.parent / name).write_bytes(data)
+        check("verify", "blocked", refusal="authenticated kit update required")
+        package = notice.parent / ("kit-" + change["locations"][0]["file_id"])
+        check("upgrade", "unavailable", refusal="Native read unavailable")
+        check("verify", "still-blocked", refusal="authenticated kit update required")
+        package.write_bytes(raw)
+        check("upgrade", "update")
+        check("upgrade", "repeat")
+        check("verify", "updated")
+        notice.write_bytes(owner.stop)
+        check("verify", "three", refusal="retired generation")
+        notice.unlink()
+        check("upgrade", "retired", refusal="retired generation")
+        check("verify", "four", refusal="retired generation")

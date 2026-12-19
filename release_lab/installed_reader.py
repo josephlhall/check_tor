@@ -1,4 +1,4 @@
-"""Candidate 02 reader using installed code and local synthetic sources."""
+"""Candidate 02 reader with separate HTTPS and offline fixture transports."""
 
 import fcntl
 import os
@@ -11,6 +11,7 @@ from time import monotonic_ns
 
 from . import contract as c
 from . import (
+    channel as transport,
     enrollment,
     evidence,
     journal,
@@ -118,7 +119,9 @@ class _Channels:
     def __init__(self, authority, folder, floor=1):
         self.profile = authority.checked()
         self.anchor = authority.anchor
-        public = local_peer.transport(folder, self.profile)
+        # Only the trusted controller selects the transport. Never fall back
+        # to a local mirror after a failed network request.
+        public = transport.https if folder is None else local_peer.transport(folder, self.profile)
         self.native = native.AnonymousReader(self.profile, public)
         self.objects = numbered.Numbered(self.profile, self.native.get, floor)
         self.incidents = evidence.Reader(self.profile, authority.trust.resolvers,
@@ -134,8 +137,10 @@ class _Channels:
 
 def _clock(now, started):
     c.integer(now)
-    c.integer(started)
-    c.require(started <= monotonic_ns(), "invalid supervision timer")
+    # A monotonic clock has an arbitrary origin. Only the elapsed interval
+    # is meaningful, including when the interval spans zero.
+    c.require(type(started) is int and -(2**63) <= started < 2**63
+              and started <= monotonic_ns(), "invalid supervision timer")
     return lambda: now + (monotonic_ns() - started) // 1_000_000_000
 
 
@@ -178,7 +183,7 @@ class InstalledReader:
 
     def __init__(self, home, authority, public_folder, platform):
         self.home = Path(home).absolute()
-        self.public_folder = Path(public_folder).absolute()
+        self.public_folder = None if public_folder is None else Path(public_folder).absolute()
         self.authority, self.platform = authority, platform
         self.profile = authority.checked()
         self.reader = upgrades.Reader(self.home, self.profile["project"])
@@ -195,7 +200,8 @@ class InstalledReader:
     def _run(self, verified, method, now, started, **parameters):
         trust = {**asdict(self.authority.trust), "resolvers": list(self.authority.trust.resolvers)}
         request = c.encode(dict(method=method, now=now, started=started,
-                                home=str(self.home), public_folder=str(self.public_folder),
+                                home=str(self.home),
+                                public_folder=None if self.public_folder is None else str(self.public_folder),
                                 platform=self.platform, trust=trust,
                                 authority=_reference(self.authority.reference()), parameters=parameters))
         c.require(len(request) <= PIPE_LIMIT, "installed request size")
@@ -365,7 +371,8 @@ def _serve(request):
     authority = Authority(ref.profile, ref.anchor,
                           Trust(**{**trust, "resolvers": tuple(trust["resolvers"])}))
     platform = request["platform"]
-    parent = Path(request["public_folder"])
+    folder = request["public_folder"]
+    parent = None if folder is None else Path(folder)
     reader = upgrades.Reader(Path(request["home"]), authority.trust.project)
     if method == "public":
         selection = _Selection(**params["selection"])

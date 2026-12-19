@@ -127,6 +127,9 @@ class Reader:
         require(self._load(allow_missing=True) is None and not self.restored.exists()
                 and not self.enrolled.exists(),
                 "existing reader requires independent recovery")
+        # Report an unresolved incident before a foreign cache, regardless
+        # of the order in which the filesystem returns their markers.
+        foreign_cache = False
         for marker in self.folder.iterdir():
             name = marker.name
             require(not name.startswith("suspect-v2-"), "independent recovery required")
@@ -138,8 +141,8 @@ class Reader:
             # the actual pin. Preserve the same-authority cache on preflight retry.
             if pin is None:
                 continue
-            if name.startswith("tuf-v2-"):
-                require(name == f"tuf-v2-{pin}", "prior metadata requires independent recovery")
+            if name.startswith("tuf-v2-") and name != f"tuf-v2-{pin}":
+                foreign_cache = True
             if name.startswith("stop-v2-"):
                 require(name == f"stop-v2-{pin}", "prior incident requires independent recovery")
             if name.startswith("holds-") and name != f"holds-{pin}":
@@ -149,6 +152,7 @@ class Reader:
                 candidate = r.c.decode(marker.read_bytes())
                 fields(candidate, "notice")
                 require(candidate["notice"] is None, "prior incident requires independent recovery")
+        require(not foreign_cache, "prior metadata requires independent recovery")
 
     def _commit(self, state):
         journal.save(self.file, state)

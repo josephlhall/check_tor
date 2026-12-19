@@ -15,11 +15,138 @@ can receive different responses or handle the same response differently.
 `check_tor` is an independent volunteer project by a Tor donor and fan. It is
 not affiliated with or endorsed by [The Tor Project](https://www.torproject.org/).
 
+## Verify a release before running it
+
+**No published release is covered yet.** The following procedure describes
+the planned verification process. The [release lab](release_lab/README.md)
+uses synthetic releases. Its commands cannot authorize a public release.
+
+### First installation
+
+1. **Find the current instructions.** Start at the exact installation address
+   you learned independently of GitHub and the project's publishing tools.
+   Use that page for the first covered version, verifier and trust information.
+   If you know only this README, ask through a maintainer channel you already
+   recognize. If the page is down, wait. An old announcement or a mirror
+   cannot establish which verifier is current.
+2. **Check your platform.** Use Git and a regular CPython build from a trusted
+   distribution. The candidate kits expect Git at `/usr/bin/git`. On Apple
+   silicon use native arm64 CPython 3.15. On x86-64 Debian 12 or 13 and
+   Ubuntu use CPython 3.11–3.14 with glibc 2.36 or later. Use the interpreter
+   named by the independent instructions. For example, on macOS run
+
+   ```sh
+   /usr/bin/git --version
+   python3.15 -ISB -c 'import platform, sys; print(platform.machine(), sys.version, repr(sys.abiflags))'
+   ```
+
+   Look for `arm64`, Python `3.15.x` and empty ABI flags (`''`). The Python
+   shipped with developer tools may be too old. If the interpreter is missing
+   or incompatible, obtain a matching build separately before continuing.
+   Leave system Python and SSH in place. The isolated kit includes its own
+   Python dependencies and an OpenSSH helper for `ssh-mldsa44-ed25519`.
+3. **Authenticate the reader before running it.** Get the exact reader file
+   for your platform and Python version from the independent instructions.
+   Save it as `reader.pyz` in a new private directory outside any checkout.
+   The file includes the controller, its Python dependencies and the project's
+   initial trust information. Compare its full SHA-384 digest with the current
+   independent instructions. Compare all 96 hexadecimal characters. A digest from the
+   download site alone is insufficient. If the digest differs, stop without running the file.
+
+   ```sh
+   # macOS
+   shasum -a 384 ./reader.pyz
+   # Linux
+   sha384sum ./reader.pyz
+   ```
+
+4. **Select a release.** The following example is prospective. Replace
+   `v1.2.3` with a covered version and use the matching Python interpreter.
+   Run `first` only if you have never enrolled on this device. Choose a new
+   destination in a directory you control.
+
+   ```sh
+   python3.15 -ISB ./reader.pyz first v1.2.3 ./source
+   ```
+
+   The reader checks policy, withdrawal evidence and the exact verifier kit
+   before activating it. It fetches the requested Git tag without checking
+   out files, verifies both ML-DSA-44 and Ed25519 against the approved signer,
+   and checks the annotated tag and direct commit. Look for a final
+   `VERIFIED` line with the expected project, version and full commit ID and
+   a successful exit. Only then use the clean, detached checkout in `./source`.
+   Neither `Enrolled` nor `TEST ONLY` authorizes running a release.
+
+### Return, refusal, and recovery
+
+After `Enrolled`, including when the subsequent checkout failed, use
+`verify` with a new destination. Check the reader against the current
+independent instructions again before running it.
+
+```sh
+python3.15 -ISB ./reader.pyz verify v1.2.3 ./another-checkout
+```
+
+Keep `~/.release-reader` between runs. It records approvals and withdrawals.
+Never clear it to retry. A successful checkout requires current checks.
+A failed Git fetch can end the command before it checks for withdrawals.
+
+If you see `authenticated kit update required`, check the reader file against
+the current independent instructions, then run
+
+```sh
+python3.15 -ISB ./reader.pyz upgrade
+```
+
+This updates the installed verifier using your existing history. It leaves
+`reader.pyz` alone. A successful `KIT` line gives the active kit revision,
+even if already current. Run `verify` again to obtain a checkout.
+
+- For `discovery timeout` or a failed tag fetch, check the connection and
+  requested tag. Retry with the same history and a fresh destination.
+  After `Enrolled`, use `verify`. If an upgrade download was interrupted,
+  retry `upgrade` with the same history once the source is available.
+- First enrollment must finish within ten minutes and before the earliest
+  signed deadline. For `public enrollment expired` or `public enrollment
+  selection mismatch`, revisit the independent page and authenticate its
+  current reader. Retry `first` only if enrollment definitely never completed.
+  If the mismatch persists or enrollment is uncertain, stop and seek help.
+- For `unsupported kit runtime` or `unsupported kit libc`, check the platform
+  requirements above. Stop on expired approval, missing or contradictory
+  evidence, failed signatures or digests, `pending incident hold`,
+  `retired generation` or `withdrawn version`. An upgrade cannot clear a stop.
+
+If you lost or restored state, suspect compromise or cannot establish whether
+enrollment completed, preserve what remains and contact the independently
+recognized maintainer. Supervised recovery is separate from these commands.
+It requires a current independent checkpoint and verified incident history.
+
+A reader who misses every withdrawal signal can still accept an older
+approval until its earliest applicable deadline. With an accurate clock,
+intact signing authority and no further approvals, that is at most 216
+hours after the last actual approval. A complete undetected rollback of
+local state and the public view can also conceal newer decisions during
+that window. Expiry does not remove software already installed.
+
+### What verification covers
+
+Verification authenticates the selected version under current release
+policy. To establish which release is newest, you need current release
+information from the independent source. A GitHub “Latest” label or a
+successful verification of one version does not establish that. A verified
+Git tag authenticates the checked-out source commit. A downloaded ZIP or
+tarball would need its own authenticated evidence.
+Previously authenticated records can be inspected as historical evidence
+even when current checks fail, but that inspection grants no current
+authorization. Earlier unsigned releases remain outside the scheme.
+
 ## Run your first scan
 
 ### Install and start Tor
 
-Open a terminal in a checkout or an extracted [tagged release](https://github.com/josephlhall/check_tor/releases).
+For a covered release, open a terminal in the verified checkout. For earlier
+[releases](https://github.com/josephlhall/check_tor/releases), the source
+checkout or extracted archive lacks this independent verification.
 You can run `./check_tor.zsh` from your usual shell.
 The scanner needs Zsh and curl on `PATH`, plus the standard utilities `awk`,
 `grep`, `head`, `cut`, `tr`, `wc`, and `mktemp`.
