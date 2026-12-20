@@ -215,8 +215,10 @@ complete a task.
 In the default scan, the scanner retries `FAIL`, `CHALLENGE`, `RATELIMIT`,
 `DROP`, `TIMEOUT`, and `SOCKS` up to the attempt limit. Each Tor attempt uses
 a disposable SOCKS username to request circuit isolation. Circuits can share
-an exit relay, so repeated observations can share an exit. If a later attempt
-passes, the result detail records that the outcome changed.
+an exit relay, so repeated observations can share an exit. After retries,
+the result detail gives the final outcome and the number of Tor attempts
+actually made. Different outcomes across attempts do not establish that the
+circuit, exit, or site policy caused the difference.
 
 If the final Tor result is still one of those verdicts, the default scan
 makes a comparison request without the configured Tor SOCKS proxy. Curl's
@@ -315,6 +317,16 @@ succeeds. Transient progress and color appear only at a terminal. Set
 [`NO_COLOR`](https://no-color.org/) to disable color. The scanner writes errors
 to stderr, and a failed Tor preflight can leave the opening text on stdout.
 
+Text and JSONL v1 make one startup request. Verification requires a successful
+curl transfer, a recorded HTTP 200 status, and a successfully captured
+response smaller than 1 MiB. The shell accepts `{"IsTor":true}` or
+`{"IsTor":true,"IP":"192.0.2.10"}` in that field order, with ordinary JSON
+whitespace permitted. The optional `IP` is limited to 1–45 hexadecimal
+digits, periods, or colons for display. This check supports these two object
+shapes and rejects additional, duplicate, or nested fields. See the
+[detailed output contract](DETAILED-OUTPUT.md#tor-verification-and-retries)
+for v2 startup verification.
+
 Use `--format jsonl` for automation. Save the scanner output to a private
 file outside the repository.
 
@@ -326,7 +338,14 @@ file outside the repository.
 JSONL v1 writes one JSON object per input occurrence, then a summary. A
 failure before the scan begins leaves stdout empty. Both text and JSONL v1
 return `0` for a completed scan regardless of the verdicts and `1` for an
-invocation, input, dependency, or Tor preflight failure.
+invocation, input, dependency, Tor preflight, or local request processing
+failure. A curl setup or write failure can stop the scan. A write error
+caused by the configured body cutoff remains a `WARN` observation. If local
+processing fails on either route during the scan, the scanner
+reports the error on stderr, stops issuing requests, and leaves earlier
+complete target results on stdout. It omits the affected target and the
+completion summary. Check the exit status and final summary before treating
+JSONL v1 output as a complete run.
 
 Each JSONL v1 record has `schema_version: 1` and `type: "target"` or
 `type: "summary"`. Target records include:

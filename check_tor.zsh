@@ -322,6 +322,18 @@ probe_measure_body() {
     fi
 }
 
+# These are local invocation/configuration/resource failures, not observations
+# of a negative site response. Exit 23 is expected only when our finite body
+# sink deliberately reaches its cap; otherwise it is a local write failure.
+check_local_transport() {
+    case $probe_exit in
+        1|2|3|4|26|27|43|45|48|53|54|58|59|66|77|82|126|127) return 1 ;;
+        23) (( probe_body_limited )) || return 1 ;;
+    esac
+    (( probe_exit < 128 )) || return 1
+    return 0
+}
+
 # probe <url> <circuit-tag|""> <timeout>
 # An empty circuit tag omits the explicit Tor proxy; ambient proxy settings
 # still apply unless the detailed bridge supplies reproducible routing rules.
@@ -622,7 +634,9 @@ warn_tracked_input() {
 }
 
 tor_preflight() {
-    local tor_check exit_ip
+    setopt localoptions no_bash_rematch
+    local tor_check tor_http_code MATCH MBEGIN MEND
+    local -a match mbegin mend
     local probe_local_failure=0 probe_body_limited probe_body_limited_known
     local probe_exit probe_exit_known
 
@@ -632,8 +646,9 @@ tor_preflight() {
     fi
     # This checks more than whether a SOCKS port accepts connections: Tor's service
     # confirms that the request emerged from its network and reports the exit IP.
-    probe_curl -q -s --socks5-hostname "$TOR_PROXY" --max-time "$PREFLIGHT_TIMEOUT" \
-        https://check.torproject.org/api/ip > >(probe_body_sink "$PREFLIGHT_BODY_BYTES")
+    tor_http_code=$(probe_curl -q -s -o >(probe_body_sink "$PREFLIGHT_BODY_BYTES") \
+        --socks5-hostname "$TOR_PROXY" --max-time "$PREFLIGHT_TIMEOUT" \
+        -w '%{http_code}' https://check.torproject.org/api/ip 2>/dev/null) || true
     probe_read_status
     probe_measure_body "$PREFLIGHT_BODY_BYTES"
     # A timed-out response can contain a partial affirmative Tor result.
@@ -641,18 +656,30 @@ tor_preflight() {
         print -u2 -r -- "[${RED}ERROR${OFF}] Tor startup check timed out after ${PREFLIGHT_TIMEOUT} seconds."
         return 1
     fi
-    if (( ! probe_local_failure && ! probe_body_limited )); then
-        tor_check=$(<"$BODY")
-    fi
-    if [[ ${tor_check:-} == *'"IsTor":true'* ]]; then
-        exit_ip=${tor_check#*\"IP\":\"} exit_ip=${exit_ip%%\"*}
-        [[ ${OUTPUT_FORMAT:-text} == text ]] && \
-            echo "[${GRN}SUCCESS${OFF}] Tor connection verified (current exit: ${exit_ip:-unknown}). Starting scan..."
-        return 0
-    else
+    # Match only the supported Tor API object. An unanchored substring could
+    # admit a nested or conflicting IsTor value. IP is optional display data.
+    # The full matched string must equal the response because regex matching
+    # can treat an embedded NUL as the end of input.
+    local ws=$'[ \t\r\n]*'
+    local affirmative="^${ws}\{${ws}\"IsTor\"${ws}:${ws}true${ws}(,${ws}\"IP\"${ws}:${ws}\"([0-9A-Fa-f:.]{1,45})\"${ws})?\}${ws}$"
+    if (( ! probe_exit_known || probe_exit != 0 || probe_local_failure || probe_body_limited )) \
+        || [[ $tor_http_code != 200 ]] \
+        || ! tor_check=$(<"$BODY") \
+        || ! [[ $tor_check =~ $affirmative && $MATCH == "$tor_check" ]]; then
         print -u2 -r -- "[${RED}ERROR${OFF}] Tor connection failed. Did you remember to run 'tor-on'?"
         return 1
     fi
+    [[ ${OUTPUT_FORMAT:-text} == text ]] && \
+        echo "[${GRN}SUCCESS${OFF}] Tor connection verified (current exit: ${match[2]:-unknown}). Starting scan..."
+    return 0
+}
+
+classify_scan_probe() {
+    (( ! probe_local_failure )) && check_local_transport || return 1
+    # A valid unredirected PASS can leave classify with an arithmetic status
+    # of 1. The explicit failure flag and verdict carry its result.
+    classify || true
+    (( ! probe_local_failure )) && [[ -n $verdict ]]
 }
 
 scan_target() {
@@ -670,9 +697,9 @@ scan_target() {
     # for manual diagnosis without spending additional circuits.
     attempt=1
     while true; do
-        transient "[$i/$total] $url — Tor circuit $attempt/$MAX_CIRCUITS"
+        transient "[$i/$total] $url — Tor attempt $attempt/$MAX_CIRCUITS"
         probe "$url" "c${RANDOM}x${RANDOM}" $(( attempt == 1 ? TIMEOUT_FIRST : TIMEOUT_RETRY ))
-        classify
+        classify_scan_probe || return 1
         blocky "$verdict" || break
         (( attempt == MAX_CIRCUITS )) && break
         (( attempt++ ))
@@ -682,11 +709,7 @@ scan_target() {
     tor_verdict=$verdict tor_detail=$detail tor_body_limited=${probe_body_limited:-0}
 
     if (( attempt > 1 )); then
-        if blocky "$tor_verdict"; then
-            tor_detail+=", on $MAX_CIRCUITS different circuits"
-        else
-            tor_detail+=" (blocked on $(( attempt - 1 )) of $MAX_CIRCUITS circuits — circuit-dependent, not site-wide)"
-        fi
+        tor_detail+=" (final outcome after $attempt Tor attempts)"
     fi
 
     # For persistent blocks, run a clearnet control request and compare how
@@ -696,7 +719,7 @@ scan_target() {
     if blocky "$tor_verdict" && (( CLEARNET_ENABLED )); then
         transient "[$i/$total] $url — clearnet control check"
         probe "$url" "" $TIMEOUT_CLEARNET
-        classify
+        classify_scan_probe || return 1
         control_performed=1 control_verdict=$verdict
         compare_treatment "$tor_verdict" "$tor_detail" "$verdict"
         summary_included=$tor_specific
@@ -754,7 +777,11 @@ run_scan() {
     # zsh arrays are one-indexed by default; keep this bound aligned with that
     # convention if target storage changes.
     for (( i = 1; i <= total; i++ )); do
-        scan_target "${scan_targets[$i]}" "$i" "$total"
+        if ! scan_target "${scan_targets[$i]}" "$i" "$total"; then
+            clear_transient
+            print -u2 -r -- "[${RED}ERROR${OFF}] Local response processing failed for target $i of $total. Scan stopped."
+            return 1
+        fi
         verdict_key=$REPLY
         normalized_url=${reply[1]}
         tor_specific=${reply[2]}
