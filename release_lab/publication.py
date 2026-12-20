@@ -715,6 +715,7 @@ class Publisher:
                 raise PublicationError(f"{operation} requires its approved preview")
             previous = self._predecessor(db, now, release=operation == "release")
             self._check_review(review, previous)
+            explicit_confirmation = confirmed_at is not None
             entry = None
             if operation == "change":
                 policy = records.decode(c.encode(change), 512000)
@@ -783,7 +784,8 @@ class Publisher:
             self._check_window(now, policy, expected_deadline)
             if operation != "release":
                 expected = self._summary(db, policy, previous, expected_deadline, operation)
-                expected["confirmed_at"] = confirmed_at
+                if explicit_confirmation or confirmed_at != approved:
+                    expected["confirmed_at"] = confirmed_at
                 self._reserve_claim(db, expected)
             if self.history is not None:
                 self._check_running()
@@ -799,7 +801,8 @@ class Publisher:
             self._check_running()
             self._check_window(now, policy, deadline)
             summary = self._summary(db, policy, previous, deadline, operation)
-            summary["confirmed_at"] = confirmed_at
+            if "confirmed_at" in expected:
+                summary["confirmed_at"] = confirmed_at
             if self.numbered is not None and entry is not None:
                 summary["release_review"] = dict(version=review.version, commit=review.commit,
                                                  ci_project=ci.project, ci_commit=ci.commit,
