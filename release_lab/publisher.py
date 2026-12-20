@@ -74,18 +74,29 @@ class GitRelease(Protocol):
 
 
 def reviewed_tag(profile, approval: Review, ci: CIResult, git: GitRelease, now, entries):
-    """Apply the same review gate to initial releases and recovery replacements."""
-    if (approval.project, approval.generation, approval.approved_at) != (
-            profile["project"], profile["generation"], now):
+    """Apply the legacy same-time approval gate before signing."""
+    if approval.approved_at != now:
+        raise PublicationError("approval context mismatch")
+    return _sign_reviewed_tag(profile, approval, ci, git, entries)
+
+
+def _check_release_ci(profile, review, ci):
+    if ci is None or ci.project != review.project or ci.commit != review.commit:
+        raise PublicationError("CI results do not correspond to the reviewed commit")
+    if not set(profile["jobs"]).issubset(ci.successful_jobs):
+        raise PublicationError("required CI jobs have not succeeded")
+
+
+def _sign_reviewed_tag(profile, approval, ci, git, entries):
+    if (approval.project, approval.generation) != (profile["project"], profile["generation"]):
         raise PublicationError("approval context mismatch")
     if not isinstance(approval.commit, str) or not _OBJECT_ID.fullmatch(approval.commit):
         raise PublicationError("review must identify a full commit ID")
     if not isinstance(approval.version, str) or not re.fullmatch(VERSION, approval.version):
         raise PublicationError("invalid version")
-    if ci is None or git is None or ci.project != approval.project or ci.commit != approval.commit:
+    if git is None:
         raise PublicationError("CI results do not correspond to the reviewed commit")
-    if not set(profile["jobs"]).issubset(ci.successful_jobs):
-        raise PublicationError("required CI jobs have not succeeded")
+    _check_release_ci(profile, approval, ci)
     if any(prior["version"] == approval.version for prior in entries):
         raise PublicationError("version was already issued")
     entry = git.sign(approval.commit)

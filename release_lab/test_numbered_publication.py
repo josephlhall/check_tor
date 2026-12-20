@@ -9,9 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import contract as c
-from . import incidents, journal, numbered, observer, records
+from . import incidents, journal, numbered, observer, private_history, records
 from . import publication as p
 from .git_fixture import LocalGitRelease
+from .test_publication import timestamp_expiry
 from .publisher import EmergencyStop, NumberedStop
 from .test_publisher import FixtureGit, ObservedStore
 
@@ -157,6 +158,105 @@ class NumberedPublisherTests(unittest.TestCase):
     def scenario(self, *, git=None, project="quince", directory=None, generation=1):
         directory = directory or Path(self.enterContext(tempfile.TemporaryDirectory()))
         return Scenario(directory, git=git, project=project, generation=generation)
+
+    def release_inputs(self, scenario):
+        entry = scenario.git.entry
+        review = p.Review(scenario.profile["project"], 1, 0, START, entry["version"], entry["commit"])
+        ci = p.CIResult(review.project, review.commit, frozenset(scenario.profile["jobs"]))
+        initial = scenario.authority.policy(START)
+        return review, ci, dict(kit=initial["kit"], locations=initial["locations"])
+
+    def test_delayed_preview_refuses_substitution_and_invalid_clock(self):
+        s = self.scenario()
+        pub = s.open()
+        review, ci, package = self.release_inputs(s)
+        now, deadline = START + 2, START + 30
+        pub.clock = lambda: now
+        preview = pub.preview_release(review, deadline, ci=ci, **package)
+        self.assertEqual(preview["approved"], now)
+
+        now += 10
+        approval = p.Approval.confirm(review, preview, approved_at=now)
+        for substituted, reported, assets in (
+                (replace(review, version="v9.0.0"), ci, package),
+                (replace(review, commit="f" * 40), ci, package),
+                (review, replace(ci, successful_jobs=ci.successful_jobs | {"unreviewed"}), package),
+                (review, ci, dict(package, locations=[dict(package["locations"][0], file_id="other")])),
+                (review, ci, dict(package, kit=s.authority.policy(START, k=2)["kit"]))):
+            with self.subTest(review=substituted, jobs=reported.successful_jobs):
+                with self.assertRaisesRegex(p.PublicationError, "release differs from preview"):
+                    pub.release(replace(approval, request=substituted), reported, s.git, now, **assets)
+        for invalid in (START + 1, now + 1):
+            with self.subTest(confirmed_at=invalid):
+                with self.assertRaisesRegex(p.PublicationError, "confirmation must follow display"):
+                    pub.release(replace(approval, approved_at=invalid), ci, s.git, now, **package)
+        now -= 1
+        with self.assertRaisesRegex(p.PublicationError, "clock regressed"):
+            pub.release(approval, ci, s.git, now, **package)
+        now = deadline
+        with self.assertRaisesRegex(p.PublicationError, "outside its validity interval"):
+            pub.release(approval, ci, s.git, now, **package)
+        self.assertFalse(s.sign_log or s.store.sends or s.git.calls)
+        self.assertIsNone(pub.reservation())
+
+    def test_delayed_release_stalls_at_earlier_signed_expiry_after_restart(self):
+        s = self.scenario()
+        pub = s.open()
+        review, ci, package = self.release_inputs(s)
+        now, deadline = START, START + 60
+        pub.clock = lambda: now
+        pub.sign_policy = lambda policy: timestamp_expiry(s.authority, s.sign(policy), deadline)
+        preview = pub.preview_release(review, deadline, ci=ci, **package)
+        now += 10
+        approval = p.Approval.confirm(review, preview, approved_at=now)
+        s.store.cut = (numbered.slot(1), "before")
+        with self.assertRaises(Interrupted):
+            pub.release(approval, ci, s.git, now, **package)
+
+        archived = pub.archived_batch(1)
+        now = deadline
+        reopened = s.open()
+        reopened.clock = lambda: now
+        with self.assertRaises(p.StalledReservation):
+            reopened.resume(now, s.git, expected=(1, c.digest(archived[0])))
+        self.assertTrue(reopened.pending_status(now).expired)
+        self.assertEqual(reopened.archived_batch(1), archived)
+        self.assertEqual(len(s.sign_log), 1)
+        self.assertIsNone(s.store.get(numbered.slot(1)))
+        self.assertIsNone(s.git.public_entry)
+
+    def test_delayed_release_refuses_withdrawal_before_signing(self):
+        s = self.scenario()
+        pub = s.open()
+        review, ci, package = self.release_inputs(s)
+        now = START
+        pub.clock = lambda: now
+        preview = pub.preview_release(review, START + records.LIFETIME, ci=ci, **package)
+        now += 10
+        approval = p.Approval.confirm(review, preview, approved_at=now)
+        s.evidence = incidents.Evidence(notice=incidents.notice_reply(s.profile, s.authority.stop))
+        with self.assertRaisesRegex(p.PublicationError, "generation stopped"):
+            pub.release(approval, ci, s.git, now, **package)
+        self.assertFalse(s.sign_log or s.store.sends or s.git.calls)
+        self.assertIsNone(pub.reservation())
+
+    def test_material_change_preserves_reviewed_policy_after_confirmation_delay(self):
+        s = self.scenario()
+        first = s.initial()
+        pub = s.open()
+        now = R2 + 10
+        pub.clock = lambda: now
+        material = s.authority.policy(R2, previous=first, k=2)
+        review = p.Change(s.profile["project"], 1, 1, now, c.digest(c.encode(material)),
+                          material["expires"])
+        now += 1
+        changed = dict(material, denied=[first["releases"][0]["version"]])
+        with self.assertRaisesRegex(p.PublicationError, "material policy differs from approval"):
+            pub.change(review, changed, now)
+        self.assertEqual(len(s.sign_log), 1)
+        self.assertEqual(pub.change(review, material, now), material)
+        self.assertEqual(pub.summary()["confirmed_at"], R2 + 10)
+        self.assertEqual(pub.summary()["deadline"], material["expires"])
 
     def test_four_object_interruption_matrix(self):
         for index in range(4):
@@ -485,6 +585,50 @@ class NumberedPublisherTests(unittest.TestCase):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         git = LocalGitRelease.prepare(home / "git", "quince", "v1.0.0", Path(env))
         return self.scenario(git=git, directory=home / "publication"), git
+
+    def test_local_git_delayed_approval_and_exact_resume(self):
+        for delay in (0, 1, 10, 3600):
+            with self.subTest(delay=delay):
+                s, git = self.local_fixture()
+                s.history = private_history.History.create(records.scope(s.profile))
+                pub = s.open()
+                initial = s.authority.policy(START)
+                package = dict(kit=initial["kit"], locations=initial["locations"])
+                review = p.Review(s.profile["project"], 1, 0, START, git.version, git.commit)
+                ci = p.CIResult(review.project, review.commit, frozenset(s.profile["jobs"]))
+                now = START
+                pub.clock = lambda: now
+                deadline = START + 7200 if delay == 3600 else initial["expires"]
+                if deadline < initial["expires"]:
+                    pub.sign_policy = lambda policy: timestamp_expiry(s.authority, s.sign(policy), deadline)
+                preview = pub.preview_release(review, deadline, ci=ci, **package)
+                now += delay
+                approval = p.Approval.confirm(review, preview, approved_at=now)
+                now += 1 if delay else 0
+                s.store.cut = (numbered.slot(1), "before")
+                with patch.object(LocalGitRelease, "sign", autospec=True, side_effect=LocalGitRelease.sign) as sign:
+                    with self.assertRaises(Interrupted):
+                        pub.release(approval, ci, git, now, **package)
+                    archived = pub.archived_batch(1)
+                    summary = pub.reservation()
+                    self.assertEqual((summary["approved"], summary["confirmed_at"], summary["deadline"]),
+                                     (START, START + delay, deadline))
+                    self.assertEqual(summary["release_review"]["successful_jobs"], preview["ci"]["successful_jobs"])
+                    self.assertLessEqual(deadline, summary["confirmed_at"] + records.LIFETIME)
+                    now += 1
+                    reopened = s.open()
+                    reopened.clock = lambda: now
+                    resumed = reopened.resume(now, replace(git), expected=(1, c.digest(archived[0])))
+                    sign.assert_called_once_with(git, git.commit)
+                self.assertEqual(reopened.archived_batch(1), archived)
+                self.assertEqual(dict(s.store.sends), archived[1])
+                self.assertEqual(len(s.sign_log), 1)
+                self.assertEqual(git.inspect(resumed["releases"][0]), "published")
+                with self.assertRaisesRegex(p.PublicationError, "predecessor"):
+                    reopened.release(approval, ci, git, now, **package)
+                now = deadline
+                with self.assertRaisesRegex(p.PublicationError, "outside its validity interval"):
+                    reopened.resume(now, git, expected=(1, c.digest(archived[0])))
 
     def test_local_git_lost_draft_and_interrupted_promotion(self):
         s, git = self.local_fixture()

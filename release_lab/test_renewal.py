@@ -34,7 +34,7 @@ class GuidedRenewalTests(unittest.TestCase):
         scope = preview["scope"]
         request = p.Renewal(scope["project"], scope["generation"],
                             preview["previous"], preview["approved"])
-        return p.Approval.confirm(request, preview)
+        return p.Approval.confirm(request, preview, approved_at=self.now)
 
     def wait(self, seconds):
         self.waited.append(seconds)
@@ -53,6 +53,7 @@ class GuidedRenewalTests(unittest.TestCase):
             policy = renewal.run(self.open(), when + 216 * 3600, self.approve, self.checks)
             self.assertEqual((policy["revision"], policy["approved"], policy["expires"]),
                              (index, when, when + 216 * 3600))
+            self.assertEqual(self.open().summary()["confirmed_at"], when + 10)
             monitor.sample(self.scenario.latest(when + 15))
             self.assertNotIn("missed", monitor.status(when + 3600).alerts)
         self.assertEqual(len(self.reviewed), 3)
