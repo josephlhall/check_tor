@@ -104,6 +104,12 @@ def _confirm(preview, **context):
     display = dict(preview)
     if display.get("kit"):
         display["kit"] = records.H(c.encode(display["kit"]))
+    if "kit" in display.get("changes", {}):
+        display["changes"] = dict(display["changes"])
+        display["changes"]["kit"] = {
+            side: records.H(c.encode(grant)) if grant else None
+            for side, grant in display["changes"]["kit"].items()
+        }
     print(json.dumps(dict(context=context, decision=display), sort_keys=True, indent=2))
     if input("Type APPROVE to authorize this exact decision: ") != "APPROVE":
         raise p.PublicationError("decision not approved")
@@ -247,14 +253,31 @@ class Controller:
         git = self._github(entry["version"], entry["commit"], entry["signer"],
                            run_id=run_id, attempt=attempt, **options)
         ci = git.ci()
-        _confirm(dict(operation="import signed replacement", release=entry, scope=records.scope(profile),
-                      checkpoint=records.H(step.checkpoint), initial=records.H(step.initial),
-                      approved=policy["approved"], deadline=policy["expires"]),
-                 run=run_id, attempt=attempt, title=options["title"], notes=options["notes"])
-        git.bind_replacement(entry)
-        self.pub.reserve_replacement(prior, step, batch, ci, _now())
-        self._until = self.pub.reservation()["deadline"]
+
+        def confirm(summary):
+            imported = _confirm(summary, run=run_id, attempt=attempt, repository=self.site.repository,
+                                title=options["title"], notes=options["notes"])
+            c.require(git.ci() == ci, "CI changed after review")
+            git.bind_replacement(entry)
+            return imported
+
+        self.pub.reserve_replacement(prior, step, batch, ci, _now(), confirm=confirm)
         return self.pub.resume(_now(), git, expected=(1, c.digest(step.initial)))
+
+    def change(self, *, denied=None, kit=None, locations=None):
+        policy, summary = self.pub.preview_change(
+            _now(), tufpath.planned_deadline(self.root, _now()),
+            denied=denied, kit=kit, locations=locations)
+        self._until = summary["deadline"]
+        approved = _confirm(summary)
+        review = p.Change(self.site.project, self.profile["generation"], summary["previous"],
+                          approved, summary["policy_digest"], summary["deadline"])
+        return self.pub.change(review, policy, _now())
+
+    def resume_change(self, revision, policy_digest):
+        saved = self.pub.reservation()
+        c.require(saved and saved["operation"] == "change", "no pending material change")
+        return self.pub.resume(_now(), expected=(revision, policy_digest))
 
     def renew(self):
         def confirm(preview):

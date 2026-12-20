@@ -320,7 +320,7 @@ class Publisher:
             if self.numbered.preserve is not None:
                 # A process can die between the private claim and the SQLite
                 # commit. The independent timer must still report pending work.
-                journal.write(self.path.with_name(self.path.name + ".claim"), claim)
+                journal.save(self.path.with_name(self.path.name + ".claim"), review)
             self._private(self.history.append, revision, "claim", claim)
             self._compare_history(db, (revision, claim))
 
@@ -605,6 +605,23 @@ class Publisher:
             deadline = self._planned_deadline(proposed, planned_role_deadline)
             return self._summary(db, proposed, previous, deadline, "renewal")
 
+    def preview_change(self, now, planned_role_deadline, *, kit=None, locations=None, denied=None):
+        """Review a successor with explicit material changes and no new release."""
+        with _serialized(self.path) as db:
+            now = self._start(now)
+            previous = self._predecessor(db, now)
+            if previous is None:
+                raise Indeterminate("no settled predecessor for change")
+            proposed = self._new_policy(previous, now, kit, locations)
+            if denied is not None:
+                proposed["denied"] = denied
+            policy = records.policy(self.profile, c.encode(proposed), now, previous)
+            self._check_historical_drafts(db, policy["denied"])
+            deadline = self._planned_deadline(policy, planned_role_deadline)
+            summary = self._summary(db, policy, previous, deadline, "change")
+            c.require(summary["changes"], "no material change")
+            return policy, summary
+
     def _release_preview(self, review, policy, deadline, ci=None):
         # The signed tag object is generated locally after review. Its commit
         # and version are reviewed here, and the adapter verifies the full entry.
@@ -648,7 +665,7 @@ class Publisher:
                        ((revision, name, physical[name]) for name in names))
         self._advance_continuity(db, before)
 
-    def reserve_replacement(self, prior, step, batch, ci, now):
+    def reserve_replacement(self, prior, step, batch, ci, now, *, confirm=None):
         """Reserve a supervised adjacent generation before any remote mutation.
 
         The prior reference and the exact signed input archive are supplied
@@ -674,6 +691,7 @@ class Publisher:
                       ci.project == self.profile["project"] and ci.commit == entry["commit"]
                       and set(self.profile["jobs"]) <= ci.successful_jobs, "replacement CI or release")
             raw = step.initial
+            batch = batch.copy()
             c.require(set(batch) == self._names(1, raw), "incomplete replacement archive")
             deadline = self._fetch(raw, batch, now)
             self._check_window(self._start(now), policy, deadline)
@@ -681,6 +699,13 @@ class Publisher:
             summary.update(authority_changed=True, checkpoint=c.digest(step.checkpoint),
                            commit=entry["commit"], jobs=sorted(ci.successful_jobs))
             self._compare_history(db)
+            if confirm is not None:
+                summary["objects"] = {name: records.H(body) for name, body in batch.items()}
+                displayed = self._start(now)
+                self._check_window(displayed, policy, deadline)
+                imported = confirm(c.decode(c.encode(summary)))
+                self._check_approval_time(displayed, imported, self._start(now), deadline)
+                summary["imported_at"] = imported
             self._reserve_claim(db, summary)
             self._check_window(self._start(now), policy, deadline)
             self._save(db, policy, raw, batch, deadline, _PENDING, entry, summary)

@@ -291,6 +291,21 @@ class Operations(OperatorFixture):
                                   self.public("emergency"), lambda: None)
         self.keys.assert_not_called()
 
+    def test_material_review_and_exact_retry(self):
+        self.initial_release()
+        self.now += 600
+        self.g.store.delay.add(numbered.slot(2))
+        with self.assertRaises(p.RetryablePublication):
+            self.controller().change(denied=[self.version])
+        ctl = self.controller()
+        saved = ctl.pub.reservation()
+        self.assertEqual(saved["confirmed_at"], self.now)
+        self.assertEqual(saved["changes"]["denied"]["next"], [self.version])
+        result = ctl.resume_change(2, saved["policy_digest"])
+        self.assertEqual(result["denied"], [self.version])
+        self.assertFalse(self.pending())
+        self.assertEqual((self.keys.call_count, self.prompt.call_count), (2, 2))
+
     def test_ci_change_after_confirmation(self):
         def confirm(prompt):
             self.run_info["head_sha"] = "d" * 40
@@ -319,12 +334,19 @@ class Replacement(OperatorFixture):
         policy.update(kit=g.initial, locations=[dict(platform=g.platform, file_id=g.owner.kit_id(1))])
         step = recovery.Transition(prior.stop, c.encode(previous), prior.transition(previous, g.owner, policy),
                                    g.reference, c.encode(policy))
-        batch = g.owner.publish(policy)
+        from release_lab.test_publication import timestamp_expiry
+        deadline = self.now + 900
+        batch = timestamp_expiry(g.owner, g.owner.publish(policy), deadline)
         self.site = replace(self.site, predecessor_sha384=r.H(reference.profile))
         ctl = self.controller(True)
         with self.assertRaisesRegex(ValueError, "prior authority"):
             ctl.replacement(g.reference, step, batch, 12, 2, **self.options)
         result = ctl.replacement(reference, step, batch, 12, 2, **self.options)
+        self.assertIn(f'"deadline": {deadline}', self.output.getvalue())
+        self.assertIn("Reference lab", self.output.getvalue())
+        self.assertIn(r.H(batch[p.TIMESTAMP]), self.output.getvalue())
+        self.assertEqual(ctl.pub.summary()["deadline"], deadline)
+        self.assertEqual(ctl.pub.summary()["imported_at"], self.now)
         self.assertEqual(result, policy)
         self.keys.assert_not_called()
         self.assertFalse(self.release["draft"])

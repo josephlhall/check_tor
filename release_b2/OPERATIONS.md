@@ -139,7 +139,12 @@ Review the current decision and alerts on Tuesday, 08:00–10:00 America/New_Yor
 Call `ctl.renew()`. Confirm one unchanged decision. The helper retries transient
 failures with fresh challenges. A reserved renewal resumes without another
 approval. A change in kit, locations, release list or denials needs a separate
-material review. Do not make it part of quiet renewal. A missed window can
+material review. Add a release with `ctl.release`. For a denial call
+`ctl.change(denied=versions)` with the complete sorted list including all prior
+denials. For a kit or location change pass `kit=signed_kit, locations=locations`
+to `ctl.change` after independent installation checks. Compare the prior and
+next values and effective deadline before confirming. Leave all unspecified
+values unchanged. Use only the attended methods for mutations. A missed window can
 leave verification unavailable. Accept lapse whenever renewal is unsafe.
 Never extend a deadline to restore availability.
 
@@ -163,6 +168,7 @@ over both configured routes. A provider acknowledgment alone cannot do that.
    Reopen without initialization and call
    `ctl.resume_release(revision, policy_digest, version, full_commit, public_signer, run_id=run_id, attempt=attempt, **hosting)`.
    Leave the signing key out. For a pending renewal use `ctl.renew()`.
+   For a material change use `ctl.resume_change(revision, policy_digest)`.
 2. A claim with no committed signed batch requires supervision. Investigate
    before another signature. Never delete a marker to make pending work
    disappear. A missing reply to draft creation requires exact readback.
@@ -192,7 +198,8 @@ over both configured routes. A provider acknowledgment alone cannot do that.
    history, recovery signature, replacement reference and exact initial policy.
    Supply the separately approved signed batch and matching pre-signed local
    tag in a new generation. Use `ctl.replacement(prior, step, batch, run_id, attempt, **hosting)`.
-   Confirm the import against the recovery record. It cannot refresh the
+   Check the authenticated effective deadline, CI jobs and object digests
+   against the recovery record before confirming the import. It cannot refresh the
    existing signed decision. Resume a committed reservation as in step 1.
 6. For an existing reader retain the original home and authenticate a
    separate checker. Use `installed_reader.InstalledReader` with the final
