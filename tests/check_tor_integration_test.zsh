@@ -80,18 +80,33 @@ done
 print -r -- "$*" >> "$CHECK_TOR_FAKE_LOG"
 
 if [[ "$url" == "https://check.torproject.org/api/ip" ]]; then
-    if [[ "$CHECK_TOR_FAKE_SCENARIO" == preflight_timeout ]]; then
-        print -rn -- '{"IsTor":true'
-        exit 28
-    elif [[ "$CHECK_TOR_FAKE_SCENARIO" == preflight_fail ]]; then
-        print -r -- '{"IsTor":false}'
+    response='{"IsTor":true,"IP":"192.0.2.10"}'
+    http_code=200
+    result=0
+    case $CHECK_TOR_FAKE_SCENARIO in
+        preflight_timeout)   response='{"IsTor":true'; result=28 ;;
+        preflight_partial)   result=18 ;;
+        preflight_http_error) http_code=503 ;;
+        preflight_no_status) http_code="" ;;
+        preflight_fail)      response='{"IsTor":false}' ;;
+        preflight_whitespace) response=$'{ "IsTor" : true,\n "IP":"2001:db8::1" }' ;;
+        preflight_minimal)   response='{"IsTor":true}' ;;
+        preflight_nul)       response=$'{"IsTor":true}\0garbage' ;;
+        preflight_nested)    response='{"nested":{"IsTor":true}}' ;;
+        preflight_duplicate) response='{"IsTor":true,"IsTor":false}' ;;
+        preflight_bad_ip)    response='{"IsTor":true,"IP":"unexpected"}' ;;
+    esac
+    if [[ -n "$body_file" ]]; then
+        exec 3> "$body_file"
+        print -r -- "$http_code"
     else
-        print -r -- '{"IsTor":true,"IP":"192.0.2.10"}'
-        if [[ "$CHECK_TOR_FAKE_SCENARIO" == preflight_oversized ]]; then
-            printf '%*s' 2097152 ''
-        fi
+        exec 3>&1
     fi
-    exit 0
+    print -r -- "$response" >&3
+    if [[ "$CHECK_TOR_FAKE_SCENARIO" == preflight_oversized ]]; then
+        printf '%*s' 2097152 '' >&3
+    fi
+    exit "$result"
 fi
 
 probe_number=0
@@ -100,14 +115,35 @@ probe_number=0
 print -r -- "$probe_number" > "$CHECK_TOR_FAKE_STATE"
 
 code=200
+result=0
 case $CHECK_TOR_FAKE_SCENARIO in
-    all_pass)
+    all_pass|preflight_*)
         code=200
         ;;
-    retry_then_pass)
-        (( probe_number == 1 )) && code=403
+    retry_then_pass|retry_then_cert|retry_then_warn)
+        if (( probe_number == 1 )); then
+            code=403
+        elif [[ $CHECK_TOR_FAKE_SCENARIO == retry_then_cert ]]; then
+            printf '000\t0\t0\t%s\t\n' "$url"
+            exit 60
+        elif [[ $CHECK_TOR_FAKE_SCENARIO == retry_then_warn ]]; then
+            code=503
+        fi
         ;;
-    persistent_tor_block|large_control)
+    tor_header_failure|tor_classifier_failure)
+        code=200
+        ;;
+    tor_write_failure)
+        (( probe_number == 2 )) && result=23
+        ;;
+    control_header_failure|control_write_failure)
+        if (( probe_number > 1 )) && [[ -n "$proxy_user" ]]; then
+            code=403
+        elif [[ $CHECK_TOR_FAKE_SCENARIO == control_write_failure && -z "$proxy_user" ]]; then
+            result=23
+        fi
+        ;;
+    persistent_tor_block|large_control|control_write_cutoff)
         [[ -n "$proxy_user" ]] && code=403
         ;;
     inconclusive_control)
@@ -116,7 +152,7 @@ case $CHECK_TOR_FAKE_SCENARIO in
     oversized_body)
         code=403
         ;;
-    large_success)
+    large_success|tor_write_cutoff)
         code=200
         ;;
     *)
@@ -126,13 +162,20 @@ case $CHECK_TOR_FAKE_SCENARIO in
 esac
 
 print -r -- "HTTP/2 $code" > "$header_file"
+# A closed body sink makes curl report a write error, not die on SIGPIPE.
+trap '' PIPE
 if [[ "$CHECK_TOR_FAKE_SCENARIO" == oversized_body ]]; then
     # Simulate a response of unknown length that exceeds the default cap.
-    printf '%*s' 11534336 '' > "$body_file"
+    printf '%*s' 11534336 '' > "$body_file" || result=23
+elif [[ $CHECK_TOR_FAKE_SCENARIO == tor_write_cutoff ||
+        ( $CHECK_TOR_FAKE_SCENARIO == control_write_cutoff && -z "$proxy_user" ) ]]; then
+    # Model curl exit 23 with a sink that captured exactly the test's cap.
+    printf '%32s' cutoff > "$body_file"
+    result=23
 elif [[ "$CHECK_TOR_FAKE_SCENARIO" == large_success ||
       ( "$CHECK_TOR_FAKE_SCENARIO" == large_control && -z "$proxy_user" ) ]]; then
     # This response fits the new default but exceeds the historical cap.
-    printf '%*s' 2097152 '' > "$body_file"
+    printf '%*s' 2097152 '' > "$body_file" || result=23
 elif (( code == 403 )); then
     print -r -- "error code: 1020" > "$body_file"
 else
@@ -140,8 +183,39 @@ else
 fi
 
 printf '%s\t0\t0.1\t%s\t\n' "$code" "$url"
+exit "$result"
 FAKE_CURL
 chmod +x "$FAKE_BIN/curl"
+
+cat > "$FAKE_BIN/head" <<'FAKE_HEAD'
+#!/usr/bin/env zsh
+if [[ $CHECK_TOR_FAKE_SCENARIO == preflight_sink_failure ]]; then
+    /usr/bin/head "$@"
+    exit 2
+fi
+exec /usr/bin/head "$@"
+FAKE_HEAD
+
+cat > "$FAKE_BIN/awk" <<'FAKE_AWK'
+#!/usr/bin/env zsh
+if [[ ${1:-} == '/^HTTP\//'* ]]; then
+    read -r request < "$CHECK_TOR_FAKE_STATE"
+    case "$CHECK_TOR_FAKE_SCENARIO:$request" in
+        tor_header_failure:2|control_header_failure:5) exit 2 ;;
+    esac
+fi
+exec /usr/bin/awk "$@"
+FAKE_AWK
+
+cat > "$FAKE_BIN/grep" <<'FAKE_GREP'
+#!/usr/bin/env zsh
+if [[ $CHECK_TOR_FAKE_SCENARIO == tor_classifier_failure ]]; then
+    read -r request < "$CHECK_TOR_FAKE_STATE"
+    [[ $request == 2 ]] && exit 2
+fi
+exec /usr/bin/grep "$@"
+FAKE_GREP
+chmod +x "$FAKE_BIN/head" "$FAKE_BIN/awk" "$FAKE_BIN/grep"
 
 # Sourcing from an unrelated working directory must load definitions without
 # treating caller arguments as scanner arguments or installing side effects.
@@ -414,16 +488,31 @@ assert_not_contains "JSONL has no ANSI" $'\033[' "$scanner_stdout"
 assert_eq "JSONL temporary cleanup" 0 \
     "$(find "$json_case/scanner-tmp" -type f | wc -l | tr -d ' ')"
 
-# A block on one circuit followed by success must not become a site-wide block
-# and must not trigger a clearnet control request.
+# Retry counts describe requests made. A terminal CERT or WARN ends retries
+# just as PASS does, without triggering a clearnet control.
 retry_case="$TEST_TMP/retry"
 mkdir "$retry_case"
 print -r -- "retry.example.test" > "$retry_case/targets.txt"
-run_scanner retry_then_pass "$retry_case/targets.txt" "$retry_case"
-assert_contains "retry final verdict" "[PASS]" "$scanner_stdout"
-assert_contains "retry explanation" "blocked on 1 of 3 circuits" "$scanner_stdout"
-assert_eq "retry probe count" 2 "$(< "$retry_case/curl.state")"
-assert_eq "retry used isolated credentials" 2 "$(grep -c -- '--proxy-user' "$retry_case/curl.log")"
+for retry_verdict in PASS CERT WARN; do
+    retry_scenario="retry_then_${(L)retry_verdict}"
+    run_scanner "$retry_scenario" "$retry_case/targets.txt" "$retry_case/$retry_verdict-text" text
+    assert_eq "text $retry_verdict after retry completes" 0 "$scanner_status"
+    assert_contains "text $retry_verdict after retry" "1 $retry_verdict" "$scanner_stdout"
+    assert_contains "text $retry_verdict detail uses actual attempts" "after 2 Tor attempts" "$scanner_stdout"
+    run_scanner "$retry_scenario" "$retry_case/targets.txt" "$retry_case/$retry_verdict-jsonl" jsonl
+    assert_eq "JSONL $retry_verdict after retry completes" 0 "$scanner_status"
+    assert_contains "JSONL $retry_verdict final verdict" '"verdict":"'$retry_verdict'"' "$scanner_stdout"
+    assert_contains "JSONL $retry_verdict detail uses actual attempts" "after 2 Tor attempts" "$scanner_stdout"
+    assert_not_contains "JSONL $retry_verdict detail avoids attribution" "circuit-dependent" "$scanner_stdout"
+    assert_contains "JSONL $retry_verdict actual attempts and limit" '"tor_attempts":2,"tor_attempt_limit":3' "$scanner_stdout"
+    assert_contains "JSONL $retry_verdict completed verdict count" '"'${retry_verdict}'":1' "$scanner_stdout"
+    assert_contains "JSONL $retry_verdict has no direct comparison" '"performed":false,"verdict":null},"tor_specific":null' "$scanner_stdout"
+    for retry_format in text jsonl; do
+        retry_log="$retry_case/$retry_verdict-$retry_format/curl.log"
+        assert_eq "$retry_format $retry_verdict request count" 3 "$(wc -l < "$retry_log" | tr -d ' ')"
+        assert_eq "$retry_format $retry_verdict Tor attempts" 2 "$(grep -c -- '--proxy-user' "$retry_log")"
+    done
+done
 
 # A persistent Tor block is retried three times, compared with clearnet, and
 # represented in both the per-target output and final summary.
@@ -432,7 +521,8 @@ mkdir "$block_case"
 print -r -- "blocked.example.test" > "$block_case/targets.txt"
 run_scanner persistent_tor_block "$block_case/targets.txt" "$block_case"
 assert_contains "persistent verdict" "[FAIL]" "$scanner_stdout"
-assert_contains "persistent circuit detail" "on 3 different circuits" "$scanner_stdout"
+assert_contains "persistent retry detail" "after 3 Tor attempts" "$scanner_stdout"
+assert_not_contains "persistent detail avoids distinct-circuit claim" "different circuits" "$scanner_stdout"
 assert_contains "clearnet comparison" "clearnet OK → Tor-specific" "$scanner_stdout"
 assert_contains "blocked summary count" "1 FAIL" "$scanner_stdout"
 assert_contains "blocked target list" "blocked.example.test (FAIL)" "$scanner_stdout"
@@ -526,6 +616,25 @@ assert_contains "JSONL cutoff has no control" \
     '"clearnet_control":{"enabled":true,"performed":false,"verdict":null}' "$scanner_stdout"
 assert_contains "JSONL cutoff is not Tor-specific" '"tor_specific":null' "$scanner_stdout"
 
+for cutoff_format in text jsonl; do
+    run_scanner tor_write_cutoff "$oversized_case/targets.txt" "$oversized_case/$cutoff_format-tor" \
+        "$cutoff_format" --max-body-bytes 32
+    assert_eq "$cutoff_format bounded Tor write cutoff completes" 0 "$scanner_status"
+    assert_contains "$cutoff_format bounded Tor write cutoff detail" "32 byte inspection limit" "$scanner_stdout"
+    assert_eq "$cutoff_format bounded Tor write cutoff uses one probe" 1 \
+        "$(< "$oversized_case/$cutoff_format-tor/curl.state")"
+done
+assert_contains "JSONL bounded Tor write cutoff is WARN" '"verdict":"WARN"' "$scanner_stdout"
+assert_contains "JSONL bounded Tor write cutoff flag" '"body_limited":true' "$scanner_stdout"
+
+run_scanner control_write_cutoff "$oversized_case/targets.txt" "$oversized_case/control" \
+    jsonl --max-body-bytes 32
+assert_eq "bounded control write cutoff completes" 0 "$scanner_status"
+assert_contains "bounded control write cutoff is inconclusive" \
+    '"clearnet_control":{"enabled":true,"performed":true,"verdict":"WARN"},"tor_specific":null' "$scanner_stdout"
+assert_eq "bounded control write cutoff uses three Tor probes and one control" 4 \
+    "$(< "$oversized_case/control/curl.state")"
+
 run_scanner large_success "$oversized_case/targets.txt" "$oversized_case" jsonl
 assert_eq "default cap permits a 2 MiB response" 0 "$scanner_status"
 assert_contains "large complete response passes" '"verdict":"PASS"' "$scanner_stdout"
@@ -547,38 +656,68 @@ assert_contains "custom cap detail reports bytes" "524288 byte inspection limit"
 run_scanner all_pass "$oversized_case/targets.txt" "$oversized_case" jsonl --max-body-bytes=1
 assert_eq "one-byte target cap leaves normal preflight alone" 0 "$scanner_status"
 assert_contains "one-byte setting reaches target" '"verdict":"PASS"' "$scanner_stdout"
-run_scanner preflight_oversized "$oversized_case/targets.txt" "$oversized_case" jsonl --max-body-bytes=10485760
-assert_eq "oversized ordinary preflight fails at fixed cap" 1 "$scanner_status"
-assert_eq "capped ordinary preflight never probes targets" 1 "$(wc -l < "$oversized_case/curl.log" | tr -d ' ')"
 assert_eq "configured limit temporary cleanup" 0 \
     "$(find "$oversized_case/scanner-tmp" -type f | wc -l | tr -d ' ')"
 
-# Preflight failures preserve normal progress on stdout and diagnose the fatal
-# condition on stderr.
 preflight_case="$TEST_TMP/preflight"
 mkdir "$preflight_case"
 print -r -- "preflight.example.test" > "$preflight_case/targets.txt"
-run_scanner preflight_fail "$preflight_case/targets.txt" "$preflight_case"
-assert_eq "preflight failure status" 1 "$scanner_status"
-assert_contains "preflight progress stdout" "Performing pre-flight check" "$scanner_stdout"
-assert_contains "preflight diagnostic stderr" "Tor connection failed" "$scanner_stderr"
+for preflight_format in text jsonl; do
+    for preflight_scenario in preflight_{fail,timeout,partial,http_error,no_status,sink_failure,oversized,nested,duplicate,bad_ip,nul}; do
+        case_dir="$preflight_case/$preflight_format/$preflight_scenario"
+        run_scanner "$preflight_scenario" "$preflight_case/targets.txt" "$case_dir" "$preflight_format" \
+            --timeout-preflight 31
+        assert_eq "$preflight_format $preflight_scenario status" 1 "$scanner_status"
+        assert_eq "$preflight_format $preflight_scenario makes only the startup call" 31 \
+            "$(curl_timeouts "$case_dir/curl.log")"
+        if [[ $preflight_format == jsonl ]]; then
+            assert_eq "JSONL $preflight_scenario stdout" "" "$scanner_stdout"
+        else
+            assert_contains "text $preflight_scenario startup progress" "Performing pre-flight check" "$scanner_stdout"
+            assert_not_contains "text $preflight_scenario emits no target" "preflight.example.test" "$scanner_stdout"
+            assert_not_contains "text $preflight_scenario does not complete" "Scan complete." "$scanner_stdout"
+        fi
+        if [[ $preflight_scenario == preflight_timeout ]]; then
+            assert_contains "$preflight_format timeout diagnostic" \
+                "Tor startup check timed out after 31 seconds." "$scanner_stderr"
+        else
+            assert_contains "$preflight_format $preflight_scenario diagnostic" "Tor connection failed" "$scanner_stderr"
+        fi
+    done
+done
 
-json_preflight_case="$TEST_TMP/json-preflight"
-mkdir "$json_preflight_case"
-print -r -- "json-preflight.example.test" > "$json_preflight_case/targets.txt"
-run_scanner preflight_fail "$json_preflight_case/targets.txt" "$json_preflight_case" jsonl
-assert_eq "JSONL preflight failure status" 1 "$scanner_status"
-assert_eq "JSONL incomplete scan stdout" "" "$scanner_stdout"
-assert_contains "JSONL preflight diagnostic stderr" "Tor connection failed" "$scanner_stderr"
-assert_not_contains "non-Tor result does not report a timeout" "timed out" "$scanner_stderr"
+run_scanner preflight_whitespace "$preflight_case/targets.txt" "$preflight_case/whitespace" text
+assert_eq "startup accepts supported object with JSON whitespace" 0 "$scanner_status"
+assert_contains "startup extracts IPv6 exit display" "current exit: 2001:db8::1" "$scanner_stdout"
+run_scanner preflight_minimal "$preflight_case/targets.txt" "$preflight_case/minimal" text
+assert_eq "startup accepts the affirmative object without IP" 0 "$scanner_status"
+assert_contains "startup reports unavailable IP" "current exit: unknown" "$scanner_stdout"
 
-# A partial affirmative reply with curl exit 28 must never admit targets.
-run_scanner preflight_timeout "$json_preflight_case/targets.txt" "$json_preflight_case" jsonl \
-    --timeout-preflight 31
-assert_eq "JSONL preflight timeout status" 1 "$scanner_status"
-assert_eq "JSONL preflight timeout stdout" "" "$scanner_stdout"
-assert_contains "JSONL preflight timeout stderr" "Tor startup check timed out after 31 seconds." "$scanner_stderr"
-assert_eq "preflight timeout never probes targets" 31 "$(curl_timeouts "$json_preflight_case/curl.log")"
+# Keep the first complete result and stop while processing the next target.
+# The control fault is injected only after the second target's three Tor refusals.
+fault_case="$TEST_TMP/local-fault"
+mkdir "$fault_case"
+print -r -- $'prior.example.test\ninterrupted.example.test\nunattempted.example.test' > "$fault_case/targets.txt"
+for fault_format in text jsonl; do
+    for fault_scenario in tor_header_failure tor_classifier_failure tor_write_failure \
+                          control_header_failure control_write_failure; do
+        case_dir="$fault_case/$fault_format/$fault_scenario"
+        run_scanner "$fault_scenario" "$fault_case/targets.txt" "$case_dir" "$fault_format"
+        assert_eq "$fault_format $fault_scenario status" 1 "$scanner_status"
+        assert_eq "$fault_format $fault_scenario diagnostic" \
+            "[ERROR] Local response processing failed for target 2 of 3. Scan stopped." "$scanner_stderr"
+        fault_calls=3
+        [[ $fault_scenario == control_* ]] && fault_calls=6
+        assert_eq "$fault_format $fault_scenario stops issuing requests" "$fault_calls" \
+            "$(wc -l < "$case_dir/curl.log" | tr -d ' ')"
+        assert_contains "$fault_format $fault_scenario retains earlier record" "prior.example.test" "$scanner_stdout"
+        assert_not_contains "$fault_format $fault_scenario omits failed record" "interrupted.example.test" "$scanner_stdout"
+        assert_not_contains "$fault_format $fault_scenario omits later record" "unattempted.example.test" "$scanner_stdout"
+        assert_not_contains "$fault_format $fault_scenario omits completion" "Scan complete." "$scanner_stdout"
+        assert_not_contains "$fault_format $fault_scenario omits summary" '"type":"summary"' "$scanner_stdout"
+        assert_not_contains "$fault_format $fault_scenario omits positive comparison" '"tor_specific":true' "$scanner_stdout"
+    done
+done
 
 if (( failures > 0 )); then
     print -u2 -- "$failures of $tests checks failed"
