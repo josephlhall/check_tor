@@ -17,9 +17,11 @@ not affiliated with or endorsed by [The Tor Project](https://www.torproject.org/
 
 ## Verify a release before running it
 
-**No published release is covered yet.** The following procedure describes
-the planned verification process. The [release lab](release_lab/README.md)
-uses synthetic releases. Its commands cannot authorize a public release.
+**No published release is covered yet.** The project has adopted Release
+Witness for independent verification of source releases. The first covered
+version still requires commissioning. Use the steps below once the independent
+installation page identifies that version. The [release lab](release_lab/README.md)
+uses disposable examples.
 
 ### First installation
 

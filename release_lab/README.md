@@ -5,15 +5,14 @@ observer and [attended operator](../release_b2/OPERATIONS.md) reuse the checked
 records and decision logic. Keep exercise drivers out of live operations.
 The scanner has no dependency on this code.
 
-For the prospective [reader command](INSTALLED-READER.md), the offline
-tests use synthetic sources. The separately built public reader uses
-live HTTPS and Git. No public reader has been commissioned.
+The [reader command](INSTALLED-READER.md) uses synthetic sources in tests.
+Only the separately built public reader uses live HTTPS and Git for user
+verification. Supervised Release Witness is adopted but uncommissioned.
+For release qualification follow the
+[integrated procedure](INTEGRATED.md#reproduce), including the separate
+adapter and operator tests. It requires independently measured kit inputs.
 
 ## Candidate 02
-
-For the integrated numbered-publication exercise, use the
-[installed two-project rehearsal](INTEGRATED.md). It requires independently
-measured kit inputs. The baseline below remains available separately.
 
 For the two-project rehearsal in [#99](https://github.com/josephlhall/check_tor/issues/99),
 use the same trusted environment described below and run
@@ -45,7 +44,8 @@ for America/New_York.
 Prepare the interpreter and tools separately using authenticated sources. The
 pins identify fixture versions only. Verify the packages and their hashes
 independently. Set `LAB_SSH_KEYGEN` to the absolute path of the trusted binary.
-From the repository root, run the complete offline suite with
+Set `LAB_KIT_INPUTS` to the [measured plan](KITS.md) for the host. From the
+repository root, run the lab portion of the offline suite with
 
 ```sh
 python -B -m unittest discover -s release_lab -t . -v
