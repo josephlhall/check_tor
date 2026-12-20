@@ -263,6 +263,82 @@ Future governed measurement must freeze its chosen settings and protocol
 prospectively. Raw detailed output remains sensitive and belongs outside the
 repository; it contains no response bodies or exit-IP enrichment.
 
+## Ordinary scan integrity and comparability
+
+[Issue #131](https://github.com/josephlhall/check_tor/issues/131) tightened
+the startup and completion rules for text and JSONL v1. Freeze the scanner
+revision and these rules in any new manifest. Before pooling observations
+across revisions, account for which runs reach targets, which targets remain
+observed after a local failure, and whether each run completed. Preserve
+attempted cases and mark missing observations explicitly. A v1 local
+processing failure now retains earlier complete records, exits with status 1,
+and omits the affected target and completion summary. The retry wording
+now describes the final outcome and actual attempt count. Compare the
+structured attempt counts across revisions and treat prior circuit
+attribution as display text.
+
+### Bounded review of earlier evidence
+
+Offline fixtures at `32cee10d` demonstrated the mechanisms below. The ranges
+refer to ordinary modes through published `v1.11.0`. Review of historical
+source and public summaries can identify when the defects were possible and
+which published analyses used the relevant fields.
+
+| Mechanism | First affected revision and release range | Evidence needed to identify an affected observation |
+|---|---|---|
+| Startup admission | Text from `c84dad6` (tagged from `v1.0.0`, published releases from `v1.2.0`). JSONL v1 from `4d9d874` (`v1.3.0`). The bounded preflight capture in `0ebc5a5` (`v1.7.0`) still accepted an affirmative substring after curl failure. From `a4860e3` (`v1.9.1`), curl exit 28 stopped the scan. Other failed transfers, non-200 or missing status, and unsupported bodies containing the substring could still admit target requests. | A target request following a startup transfer with a failed curl exit, non-200 status, or an unusable affirmative body. This requires contemporaneous startup evidence. A v1 target record alone contains neither the startup status nor the curl exit. |
+| Local processing and comparison | The exact empty-verdict and false-positive paths began in `024ae7a` (`v1.5.0`) in text and v1. The probe and classifier flagged local failures while the ordinary scan continued. Earlier revisions already ignored some utility failures, but those revisions predate this specific empty-verdict path. | A failed local probe or classification on either route can corrupt the verdict or comparison. Empty verdicts, totals that do not match known verdict counts, and positive comparisons with a missing or inconclusive control are detectable if the relevant records survive. These anomalies alone do not establish which utility or operation failed. |
+| Retry explanation | Text from `63b97f0` (tagged from `v1.0.0`, published releases from `v1.2.0`). JSONL v1 from `4d9d874` (`v1.3.0`). After retries the detail could use the attempt ceiling as the number sampled or infer distinct circuits and causation from the last outcome. | Compare v1 `tor_attempts` with `tor_attempt_limit` and the final verdict. These fields can establish the number of attempts and distinguish a terminal `CERT` or `WARN` from `PASS`. They do not reconstruct each earlier outcome or identify circuits, exits, or causes. |
+
+The detailed v2 instrument has its own startup and completion rules. This
+review concerns the ordinary text and v1 paths.
+
+- The [five-case dry run](VALIDATION-DRY-RUN.md) used JSONL v1 at
+  `fc13260`. The [26-case pilot](VALIDATION-PILOT-RESULTS.md) used v1 at
+  `c11c021`. The two instruments used a three-attempt ceiling,
+  60/30/20-second target timeouts, conditional control, a 1 MiB target cap,
+  and a single 10-second startup check. Both revisions predated the exact
+  empty-verdict path.
+  The pilot kept all 26 attempted cases, including one documented preflight
+  failure with no target request. The other 25 have reported verdicts. All
+  seven performed controls returned the same verdict as Tor and recorded
+  `tor_specific: false`. The published agreement used verdicts and browser
+  outcomes, and the comparison used structured controls. Retry prose and
+  scanner summary totals did not supply the published denominators. Startup
+  transport and status on admitted runs remain indeterminate from the
+  published aggregates. [Frozen pilot settings](VALIDATION-PILOT-MANIFEST.md),
+  [analysis rules](VALIDATION-PROTOCOL.md#direct-scanner-observations).
+- The [reference preparation](VALIDATION-REFERENCE-PACKET.md) reviewed
+  `567faea`, which was in the same affected ranges as the pilot. The
+  [completed reference batch and authorized repeat](https://github.com/josephlhall/check_tor/issues/42)
+  used v1 at `6b132e6` (`v1.9.0`), with a single 10-second preflight, a
+  1 MiB target cap, and explicit 60/30/20-second target timeouts. At that
+  revision all three mechanisms were possible. The normal case reported a
+  first-attempt `PASS` with no control, which excludes the retry detail and
+  empty-control defects for that case. Both HTTP 202 observations report no
+  target request and already count as inconclusive. The separate successful
+  startup diagnostic does not establish why the earlier checks failed or
+  give startup transport or HTTP status for the admitted normal case. The
+  reported comparisons used the structured outcomes and retained the
+  incomplete cases. [Approved reference settings](https://github.com/josephlhall/check_tor/issues/41).
+- The [reference lab qualification](reference-lab/QUALIFICATION.md) reports
+  `d7426bb` (`v1.9.2`) and its 20-second startup limit. In the reported
+  Tor-exit-list comparison, the scanner recorded three Tor refusals and a
+  passing direct control, with origin evidence corroborating the treatment
+  difference. The reported navigation and HTTP 202 comparisons also have
+  concrete results on both routes. None relies on an empty control or
+  asserts verified circuit identities. The qualification report does not
+  specify the complete invocation settings or preserve startup status for
+  the admitted runs.
+
+The demonstrated effects are confined to synthetic tests. The reviewed
+public evidence did not identify a published count or conclusion requiring
+correction. Further checking of a specific result would require the owner to
+review any retained startup transport and HTTP status, target and control
+verdicts, attempt counts, and the relevant analysis rule or denominator.
+Where those facts were never retained, the earlier outcome remains
+indeterminate. The frozen methods and reports remain the historical record.
+
 ## Completed studies and their records
 
 | Date | Completed work | Evidence |
