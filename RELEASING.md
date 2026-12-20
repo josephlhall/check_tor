@@ -6,12 +6,16 @@ receive the repository source, so leave generated packages and archives out
 of the release assets. If a tag is intended only as a source checkpoint,
 record that decision before tagging.
 
-Use the [unsigned procedure](#publish-an-unsigned-release) until the maintainer
-explicitly adopts release authentication and names the first covered version.
-The [covered-release procedure](#publish-a-covered-release) is the candidate
-for rehearsal and subsequent adoption. Rehearsal uses disposable keys and
-synthetic releases. Obtain separate authorization for external trials and for
-the first production release.
+The maintainer [adopted supervised Release Witness](https://github.com/josephlhall/check_tor/issues/100)
+for the proposed first covered release, `v1.12.0`. No release is covered yet.
+Use the [covered-release procedure](#publish-a-covered-release) for
+[commissioning](https://github.com/josephlhall/check_tor/issues/101). Rehearse
+with disposable keys and synthetic releases. External trials, production setup
+and publication require separate authorization. Leave earlier tags unsigned.
+
+If commissioning is substantially delayed, ask the maintainer whether to wait
+or separately authorize an [unsigned maintenance release](#publish-an-unsigned-release).
+Reassess the version sequence and first covered version before changing plans.
 
 ## Choose the version
 
@@ -89,11 +93,13 @@ gh run view "$run_id" --repo josephlhall/check_tor
 
 **Reference lab** tests the measurement reference environment in
 `reference-lab/`. For a covered release, also run the separate
-[release authentication suite](release_lab/README.md#reproduce-the-exercise)
+[integrated verification procedure](release_lab/INTEGRATED.md#reproduce)
 on the exact release commit with the reviewed tools and disposable keys.
-Require all controls to pass without skips. Record the full commit, workflow
-run, required job results and authentication suite result with the release
-review.
+Set both `LAB_SSH_KEYGEN` and `LAB_KIT_INPUTS`. Record the full commit,
+workflow run and attempt, all three job results and the separate lab and
+operator suite counts. Require no skips and compare both runs of each
+two-project rehearsal. Match measured checker, helper, dependencies and
+kit inputs to the artifacts selected for deployment.
 
 ## Publish an unsigned release
 
@@ -161,14 +167,20 @@ publication problem and rerun `gh release create` for the same tag.
 
 ### Authorize the candidate
 
-Before the first covered release, qualify the reviewed procedure and tools on
-clean macOS, Ubuntu, Debian 12 and Debian 13 systems, including native x86-64
-Debian 12. Exercise the exact Git verification controls and the independently
-authenticated installation and recovery paths. Repeat the procedure through a
-separately authorized disposable GitHub release. Record sanitized results,
-operator effort, open gaps, and the accepted exposure and outage limits.
-Reassess the release version under the SemVer policy above and obtain explicit
-adoption and production release approval. Leave existing unsigned tags intact.
+Review the full delta since the last published tag. For the proposed
+`v1.12.0`, include the reader capability and the [ordinary scanner changes](MEASUREMENT-VALIDATION.md#ordinary-scan-integrity-and-comparability).
+Explain stricter startup admission and exit 1 without a completion summary
+on local processing failure. Check compatibility and scientific comparability
+before confirming SemVer. Record the maintainer's approval of the exact
+commit, version, coverage, trust and recovery channels, alert coverage,
+renewal responsibility and residual risks before signing.
+
+Use [prior qualification](https://github.com/josephlhall/check_tor/issues/100)
+where the platform, tools and assumptions still match. The hosted Linux
+runs used emulation. Native Debian 12 passed offline. Repeat on native
+x86-64 Debian 12 with the final independent instructions and authenticated
+installation and recovery materials. Starting at a known address does not
+test unaided discovery. Target other repeats at changed or uncovered cases.
 
 Confirm the approved deployment's independent installation reference, verifier
 kits, trust authorities, observer, alert delivery and recovery access before
@@ -176,9 +188,12 @@ enabling it. Keep approval and signing authority, the independent installation
 reference and recovery custody outside GitHub's control. Use one active
 publisher and separate routine, emergency and recovery privileges. Recheck the
 actual permissions before enabling writes. The [release lab](release_lab/README.md)
-exercises these controls with fixtures. Use the [operator runbook](release_b2/OPERATIONS.md) for the attended
-interface and its separate commissioning checks. Only a separately qualified
-deployment can be used for live operations.
+exercises these controls with fixtures. Use the
+[operator runbook](release_b2/OPERATIONS.md) for the attended interface and
+its separate commissioning checks. Record backup and recovery checks
+privately. At commissioning and the first Tuesday renewal, record elapsed
+and hands-on time, approvals, key unlocks, retries and human alert receipt.
+Keep the public handoff free of private operational details.
 
 For each release, the maintainer reviews the version, project, full commit ID,
 checks, kit, authorized locations, predecessor policy and intended changes.
@@ -213,7 +228,8 @@ signature. For example, a rehearsal of `v1.12.0` uses
    the signed policy and effective deadline match the reviewed decision. Preserve
    the exact signed bytes, reserved revision, policy digest, intended GitHub
    release association and publication intent in the journal and independent
-   archive before sending anything. Stop if the deadline or decision changes.
+   archive before the first public write. Stop if the deadline or decision
+   changes.
 3. **Push only the verified tag and inspect the draft.** Push the fully qualified
    tag ref and create a GitHub draft against that existing tag. The
    `--verify-tag` flag checks that the tag exists on the remote. It does
@@ -273,11 +289,12 @@ scheduled renewal before treating the schedule as reliable.
 
 ### Resume, withdraw and recover
 
-- **Interrupted publication.** Reopen the original journal, independent
-  history and exact signed archive. If a local tag already exists, verify it
-  against the recorded intent before using it. Investigate signing failures
-  before retrying any step. If a push, draft creation or promotion may have
-  succeeded, read the remote state and exact objects before retrying. Resume
+- **Interrupted publication.** Follow the [operator recovery steps](release_b2/OPERATIONS.md#interruption-and-recovery)
+  to distinguish an interrupted first archive write from lost evidence.
+  Reopen the original journal and independent history. If a local tag already
+  exists, verify it against the recorded intent before using it. Investigate
+  signing failures before retrying. If a push, draft creation or promotion
+  may have succeeded, read the remote state and exact objects first. Resume
   only the original unexpired reservation with the same bytes and revision,
   repeating the relevant public checks and obtaining a fresh observer receipt.
   Stop on a mismatch, a continuity gap or an unresolved competing write.
@@ -317,5 +334,23 @@ Use the [publication rehearsal](release_lab/NUMBERED-PUBLICATION.md) to exercise
 interruption and settlement. Record elapsed operator time, approvals, key
 prompts, transfers, notification receipt and recovery effort. Rehearse signer
 replacement, compromised roles, independent root recovery, restored state and
-algorithm transitions. Show that withdrawal survives routine operations before
-making the adoption decision.
+algorithm transitions. Verify withdrawal survives routine operations before
+enabling publication.
+
+### Maintain the installation
+
+- Keep measured readers for macOS arm64 CPython 3.15 and Linux x86-64
+  CPython 3.11–3.14. Recheck the affected combinations on Debian 12/13
+  and Ubuntu 24.04/26.04 when rebuilding. For dependency or helper changes,
+  review [kit inputs](release_lab/KITS.md), revalidate private python-tuf
+  clock, cache and root hooks, and test existing state through upgrade.
+- Track the earliest root, role and policy expirations. Plan replacement
+  before a shorter lifetime cuts into the next renewal. Review changes to
+  the helper or kit separately from an unchanged Tuesday renewal.
+- Test discovery from the independent introduction's minimum revision and
+  a long-absent reader. [Numbered discovery](release_lab/numbered.py) defaults
+  to 128 requests, 16 MiB and 60 seconds, including root checks. Refresh
+  the authenticated [introduction](release_lab/INSTALLED-READER.md#prepare-the-independent-introduction)
+  and reader pins before approaching any bound. Retain numbered history,
+  prior roots, kits, withdrawals and transition evidence. If an existing
+  reader cannot catch up safely, preserve its state for supervised recovery.

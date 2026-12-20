@@ -94,13 +94,11 @@ history model and the installed exercise share one host and one synthetic
 backend. A deployment still needs independent verification of storage
 availability and administrative separation.
 
-## Before closing #99
+## Qualification boundaries
 
-- [ ] Confirm independent human discovery and first-executable verification on clean supported platforms.
-- [x] Public first use accepts bounded replay with independently authenticated pins. Known loss, restoration or suspicion requires supervised recovery and a current independent checkpoint.
-- [ ] Qualify the actual administrative boundaries, including restoration, storage suppression and emergency access.
-- [ ] Verify signed observations from a second network through stale, conflicting, missing and suppressed answers and restart.
-- [ ] Observe real weekly timing, silence and overlapping alarms, including delivery and human receipt. Record the deployment decision and cleanup.
-
-All live actions need separate approval. Release gating, the hosted round
-trip and the final reader instructions remain in #100.
+[#99](https://github.com/josephlhall/check_tor/issues/99) records the
+disposable operational trials. [#100](https://github.com/josephlhall/check_tor/issues/100)
+records the hosted reader rehearsal and adoption decision. Neither authorizes
+production. Use the [release procedure](../RELEASING.md#publish-a-covered-release)
+for final candidate checks, independent recovery, actual permissions, alert
+receipt and the first supervised Tuesday renewal.

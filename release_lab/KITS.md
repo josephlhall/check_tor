@@ -136,6 +136,8 @@ Debian 12 x86-64 container under emulation with CPython 3.11.18 and Git 2.39.5.
 The four Linux selector branches ran with synthetic ABI probes. The earlier
 four-distribution experiment in
 [#99](https://github.com/josephlhall/check_tor/issues/99) exercised CPython
-3.11–3.14 using its own archive and launcher. This implementation still needs
-native Debian 12 and clean CPython 3.12–3.14 platform runs. Final platform
-acceptance and a clean reader rehearsal belong to #100.
+3.11–3.14 using its own archive and launcher. The subsequent
+[reader qualification](https://github.com/josephlhall/check_tor/issues/100)
+covered five runtimes, including native Debian 12 offline and emulated Linux
+hosted checks. See [commissioning](../RELEASING.md#authorize-the-candidate)
+for the remaining native and exact-candidate checks.

@@ -159,6 +159,55 @@ class Operations(OperatorFixture):
         self.assertEqual(self.prompt.call_count, 2)
         self.assertFalse(self.pending())
 
+    def interrupt_before_archive(self, owner, method):
+        # Both cuts leave signed bytes locally. Only the later cut has
+        # independent evidence for the exact batch.
+        with patch.object(owner, method, side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.initial_release()
+        self.assertTrue(self.pending())
+        self.assertIsNone(self.release)
+        self.assertFalse((self.root / "continuity.reservation-1.json").exists())
+        ctl = self.controller()
+        saved = ctl.pub.reservation()
+        raw, batch = ctl.pub.archived_batch(1)
+        self.assertEqual((saved["revision"], saved["policy_digest"]), (1, c.digest(raw)))
+        self.assertIn(numbered.slot(1), batch)
+        return ctl, saved
+
+    def resume_initial(self, ctl, saved):
+        # The original tag must suffice without access to its signing key.
+        return ctl.resume_release(saved["revision"], saved["policy_digest"], self.version,
+                                  self.commit, self.g.git.signer, run_id=12, attempt=2,
+                                  **{k: v for k, v in self.options.items() if k != "signing_key"})
+
+    def test_local_batch_without_private_manifest_requires_supervision(self):
+        ctl, saved = self.interrupt_before_archive(p.Publisher, "_record_batch")
+        with self.assertRaisesRegex(p.Indeterminate, "private history requires supervised recovery"):
+            self.resume_initial(ctl, saved)
+        with self.assertRaisesRegex(p.Indeterminate, "supervised recovery"):
+            self.controller()
+        self.assertIsNone(self.release)
+        self.assertFalse((self.g.public / numbered.slot(1)).exists())
+        self.assertEqual((self.keys.call_count, self.prompt.call_count), (1, 1))
+
+    def test_exact_resume_before_first_archive_write(self):
+        ctl, saved = self.interrupt_before_archive(operate, "_preserve")
+        raw, batch = ctl.pub.archived_batch(1)
+        with patch.object(ctl.pub.history, "check", side_effect=p.Unavailable):
+            with self.assertRaisesRegex(p.Indeterminate, "private history unavailable"):
+                self.resume_initial(ctl, saved)
+        self.assertIsNone(self.release)
+        archive = self.root / "continuity.reservation-1.json"
+        self.assertFalse(archive.exists())
+        self.resume_initial(self.controller(), saved)
+        retained = c.decode(archive.read_bytes())
+        self.assertEqual(retained["policy"], raw.hex())
+        self.assertEqual(retained["objects"], {name: body.hex() for name, body in batch.items()})
+        self.assertFalse(self.release["draft"])
+        self.assertFalse(self.pending())
+        self.assertEqual((self.keys.call_count, self.prompt.call_count), (1, 1))
+
     def test_interrupted_release_and_independent_timer(self):
         g = self.g
         with patch.object(channel, "_exchange", return_value=b"{}"):

@@ -161,17 +161,38 @@ over both configured routes. A provider acknowledgment alone cannot do that.
 
 ## Interruption and recovery
 
-1. Preserve the whole publisher directory, original bare repository, archive,
-   witness and independent evidence. Stop competing sessions. For an unexpired
-   release or replacement compare the saved revision and policy digest with
-   the independently retained archive. Use the original metadata and tools.
-   Reopen without initialization and call
+1. Stop competing sessions. Preserve the publisher directory, original bare
+   repository, witness, any archives and independent evidence. Reopen with
+   `initialize=False`. Read `saved = ctl.pub.reservation()`. A pending row
+   means signed bytes were committed locally. It does not establish that
+   routine resumption is safe. Check the original approval, deadline, incident
+   history and hosting intent. Follow the [stop rules](../release_lab/NUMBERED-PUBLICATION.md#when-to-stop-and-what-to-retain)
+   before choosing a retry.
+
+   - **Temporary read failure.** Pause and recheck the original evidence and
+     deadline when the store is reachable. An unavailable read cannot tell
+     you whether a record exists.
+   - **Uncertain history.** Stop for supervised reconciliation if a claim has
+     no local batch, a private write went unacknowledged, a private manifest
+     is missing or conflicting, or you suspect loss or restoration. Never
+     recreate a signature, fill in a missing manifest or delete a marker.
+   - **Archive already written.** Match the saved revision and policy digest
+     to the independent archive. Stop on any mismatch.
+   - **Known interruption before the first archive write.** The private
+     manifest can exist before the independent archive. Require an intact
+     journal and witness, independent evidence of the original decision and
+     a known interruption at this step. Absence alone cannot distinguish
+     this case from a lost archive. If uncertain, stop for supervision.
+     Exact resume checks private history against the signed local batch and
+     writes the archive before the first public change.
+
+2. For an eligible, unexpired reservation use `revision = saved["revision"]`
+   and `policy_digest = saved["policy_digest"]`. Supply the original metadata
+   and tools. For a release or replacement call
    `ctl.resume_release(revision, policy_digest, version, full_commit, public_signer, run_id=run_id, attempt=attempt, **hosting)`.
    Leave the signing key out. For a pending renewal use `ctl.renew()`.
    For a material change use `ctl.resume_change(revision, policy_digest)`.
-2. A claim with no committed signed batch requires supervision. Investigate
-   before another signature. Never delete a marker to make pending work
-   disappear. A missing reply to draft creation requires exact readback.
+   A missing reply to draft creation requires exact readback.
    A rejected or ambiguous create can remain unresolved even after repairing
    permissions. Do not repeat the POST or infer settlement from an empty list.
    The [numbered rules](../release_lab/NUMBERED-PUBLICATION.md) also keep
