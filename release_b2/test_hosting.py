@@ -22,11 +22,12 @@ def _git(cwd, *args):
                                    stderr=subprocess.PIPE).strip()
 
 
-class HostingTest(unittest.TestCase):
+class GitHubFixture(unittest.TestCase):
+    version = "v1.2.3"
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name)
+        self.home = self.state_dir = Path(self.tmp.name)
         self.repo = "synthetic-owner/synthetic-repo"
         self.api = f"repos/{self.repo}"
         self.origin = f"https://github.com/{self.repo}.git"
@@ -35,6 +36,10 @@ class HostingTest(unittest.TestCase):
         self.signer = "ssh-mldsa44-ed25519 YQ=="
         self.repo_info = dict(id=7, full_name=self.repo, visibility="public",
                               default_branch="main", permissions={"push": True})
+        self.set_ci(self.commit)
+
+    def set_ci(self, commit):
+        self.commit = commit
         self.run_info = dict(id=12, run_attempt=2, head_sha=self.commit, head_branch="main",
                              event="push", path=".github/workflows/offline-tests.yml",
                              status="completed", conclusion="success", repository={"id": 7},
@@ -75,10 +80,13 @@ class HostingTest(unittest.TestCase):
         self.addCleanup(fetch.stop)
         return hosting.GitHubRelease(
             repository=self.repo, repository_id=7, project="synthetic-project", version="v1.2.3",
-            commit=self.commit, signer=self.signer, signing_repo=signing,
+            run_id=12, attempt=2, commit=self.commit, signer=self.signer, signing_repo=signing,
             ssh=ssh, gh=Path("/synthetic/gh"), state=self.home / "github-v1.2.3.json",
             title="Synthetic release", notes=notes, guard=lambda: self.guards.append("checked"),
             signing_key=signing_key)
+
+    def check_push(self):
+        self.assertGreater(len(self.guards), 0)
 
     def _command(self, command, cwd, env, *, data=None, interactive=False):
         if command[0] == "/usr/bin/git":
@@ -87,7 +95,7 @@ class HostingTest(unittest.TestCase):
                 env = dict(env, GIT_ALLOW_PROTOCOL="file")
                 if "push" in command:
                     self.calls.append(("PUSH", command[-1]))
-                    self.assertGreater(len(self.guards), 0)
+                    self.check_push()
                     self.assertNotIn("--force", command)
                     _RUN(command, cwd, env, data=data, interactive=interactive)
                     if self.loss == "push":
@@ -106,7 +114,7 @@ class HostingTest(unittest.TestCase):
 
     def _fetch(self, folder, origin, version):
         self.assertEqual(origin, self.origin)
-        self.assertEqual(version, "v1.2.3")
+        self.assertEqual(version, self.version)
         self.fetches += 1
         ref = "refs/tags/" + version
         _git(folder, "init", "--bare", "--template=", "--quiet")
@@ -125,13 +133,15 @@ class HostingTest(unittest.TestCase):
             return [[self.release]] if self.release else [[]]
         if method == "POST" and endpoint == "/releases":
             self.assertIsNone(self.release)
-            self.assertEqual(json.loads((self.home / "github-v1.2.3.json").read_bytes())
+            self.assertEqual(json.loads((self.state_dir / f"github-{self.version}.json").read_bytes())
                              ["create_started"], True)
             if self.loss == "unseen create":
                 self.loss = None
                 raise Indeterminate("synthetic unobservable create")
             self.release = dict(json.loads(data), id=21, assets=[],
                                 url=f"https://api.github.com/{self.api}/releases/21")
+            # GitHub ignores target_commitish for a tag that already exists.
+            self.release["target_commitish"] = "main"
             if self.loss == "create":
                 self.loss = None
                 raise Indeterminate("synthetic lost create reply")
@@ -148,9 +158,11 @@ class HostingTest(unittest.TestCase):
             return self.release
         self.fail(f"unexpected API call {method} {endpoint}")
 
+
+class HostingTest(GitHubFixture):
     def test_ci_requires_exact_successful_attempt_and_all_jobs(self):
         git = self.adapter()
-        result = git.ci(12)
+        result = git.ci()
         self.assertEqual((result.project, result.commit), ("synthetic-project", self.commit))
         self.assertEqual(result.successful_jobs, {"ubuntu-latest", "macos-latest", "Reference lab"})
         for field, bad in (("head_sha", "b" * 40), ("head_branch", "testing"),
@@ -160,19 +172,22 @@ class HostingTest(unittest.TestCase):
                 original = self.run_info[field]
                 self.run_info[field] = bad
                 with self.assertRaisesRegex(PublicationError, "CI attempt differs"):
-                    git.ci(12, attempt=2)
+                    git.ci()
                 self.run_info[field] = original
+        self.run_info["path"] += "@main"
+        del self.jobs[0]["run_attempt"]
+        self.assertEqual(git.ci(), result)
         self.jobs[0]["run_attempt"] = 1
         with self.assertRaisesRegex(PublicationError, "inconsistent CI job"):
-            git.ci(12)
+            git.ci()
         self.jobs[0]["run_attempt"] = 2
         self.jobs[0]["conclusion"] = "skipped"
         with self.assertRaisesRegex(PublicationError, "jobs have not succeeded"):
-            git.ci(12)
+            git.ci()
         self.jobs[0]["conclusion"] = "success"
         self.jobs.append(self.jobs[0].copy())
         with self.assertRaisesRegex(PublicationError, "jobs have not succeeded"):
-            git.ci(12)
+            git.ci()
 
     def test_lost_push_create_and_promotion_reconcile_across_restart(self):
         git = self.adapter(real_git=True)

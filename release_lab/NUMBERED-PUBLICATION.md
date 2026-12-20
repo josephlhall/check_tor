@@ -2,7 +2,8 @@
 
 A routine operator reviews one policy decision. The publisher validates its
 signed batch and stores the exact policy, storage names and bytes in the
-publisher ledger before contacting hosting or storage. A release reservation
+publisher ledger before public writes. Earlier reads and private reservation
+claims are required. A release reservation
 also keeps the reviewed commit and reported successful CI jobs. The publisher
 uploads dependencies before the numbered timestamp. It requires exact bytes
 from anonymous readback and a fresh challenge receipt from the independent
@@ -84,11 +85,12 @@ are recorded separately. Activation acknowledgment requires the exact notice
 and both matching commitments. Routine publication remains stopped during an
 outage and after restoration within the publisher restore domain.
 
+For the attended path see the [operator runbook](../release_b2/OPERATIONS.md).
 The synthetic hosting adapter checks the exact hybrid-signed local and hosted
 Git tag and commit, and compares the stored release identity and phase. A
 published release after a lost response is examined against the archived
-promotion intent and a fresh observer receipt. This models the reconciliation
-contract for an eventual hosting adapter. The lab creates only disposable Git
+promotion intent and a fresh observer receipt. The separate GitHub adapter checks this contract against
+Git and the authenticated API. The lab creates only disposable Git
 objects and synthetic release metadata.
 
 ## Private history in the integrated rehearsal

@@ -1,6 +1,11 @@
-# Private B2 history rehearsal
+# Release Witness operator adapters
 
-This adapter connects the numbered publisher in `release_lab` to Backblaze B2
+Start with the [attended operations runbook](OPERATIONS.md). Keep this directory
+out of public readers and observer installations.
+
+## Private B2 history
+
+`history.py` connects the numbered publisher in `release_lab` to Backblaze B2
 Native API v4. Only private recovery evidence goes through this adapter.
 The public store, Git host, DNS and observer in these tests remain synthetic.
 Keep this module out of reader kits. Never run unreviewed checkout code with

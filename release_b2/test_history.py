@@ -21,9 +21,9 @@ ENDPOINT = "/b2api/v4/b2_upload_file"
 URL = ORIGIN + ENDPOINT + "/opaque?part=1"
 
 
-def grant(role):
+def grant(role, root=ROOT):
     caps = ["readFiles", "listFiles"] if role == "reader" else ["writeFiles"]
-    prefix = ROOT if role == "reader" else ROOT + role + "/"
+    prefix = root if role == "reader" else root + role + "/"
     allowed = dict(buckets=[dict(id=BUCKET)], namePrefix=prefix, capabilities=caps)
     storage = dict(apiUrl="https://api001.backblazeb2.com",
                    downloadUrl="https://f001.backblazeb2.com", allowed=allowed)
@@ -51,17 +51,20 @@ class Reply:
 class NativeHistory(unittest.TestCase):
     def setUp(self):
         self.scenario = Scenario(Path(self.enterContext(tempfile.TemporaryDirectory())))
-        self.scope = records.scope(self.scenario.profile)
+        self.fixture(records.scope(self.scenario.profile))
+        self.scenario.history = self.open()
+
+    def fixture(self, scope):
+        self.scope = scope
         self.remote = private.MemoryStore(BUCKET, None)
         pin = private.History(None, self.scope, BUCKET)
-        self.initial = self.remote.upload(ROOT + "initialized", pin._initialization)
+        self.initial = self.remote.upload(pin.initialization_name, pin._initialization)
         self.url = URL
         self.drop = False
         self.calls = []
         connection = self.enterContext(patch.object(history, "HTTPSConnection")).return_value
         connection.request.side_effect = self.request
         connection.getresponse.side_effect = lambda: self.reply
-        self.scenario.history = self.open()
 
     def open(self, role="history", writer=None):
         return history.open_history(self.scope, BUCKET, self.initial.file_id,

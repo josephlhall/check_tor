@@ -63,6 +63,8 @@ class GitHubRelease:
     version: str
     commit: str
     signer: str
+    run_id: int
+    attempt: int
     signing_repo: Path
     ssh: Path
     gh: Path
@@ -77,6 +79,7 @@ class GitHubRelease:
                  and re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", self.repository)
                  and self.repository.split("/")[1] not in (".", "..")
                  and _positive(self.repository_id), "invalid GitHub repository pin")
+        _require(_positive(self.run_id) and _positive(self.attempt), "exact workflow attempt required")
         gitpath._entry(self.project, self._entry(self.commit))
         _require(isinstance(self.title, str) and self.title.strip() and len(self.title) <= 256
                  and isinstance(self.notes, str) and len(self.notes) <= 120000
@@ -98,6 +101,7 @@ class GitHubRelease:
     def _intent(self):
         return dict(repository=self.repository, repository_id=self.repository_id,
                     project=self.project, version=self.version, commit=self.commit,
+                    run_id=self.run_id, attempt=self.attempt,
                     signer=self.signer, title=self.title, notes_sha384=sha384(
                         self.notes.encode("utf-8")).hexdigest())
 
@@ -193,21 +197,16 @@ class GitHubRelease:
                  and ref["object"].get("sha") == self.commit
                  and ref["object"].get("type") == "commit", "reviewed commit is not the current main")
 
-    def ci(self, run_id: int, *, attempt: int | None = None) -> CIResult:
-        """Read one successful exact-commit run attempt and its required jobs."""
-        _require(_positive(run_id) and (attempt is None or _positive(attempt)),
-                 "exact GitHub CI run ID and optional attempt required")
+    def ci(self) -> CIResult:
+        """Read the pinned main workflow attempt and its required jobs."""
         self._repository()
-        endpoint = f"/actions/runs/{run_id}"
-        if attempt is None:
-            latest = self._github(endpoint)
-            attempt = latest.get("run_attempt") if isinstance(latest, dict) else None
-        _require(_positive(attempt), "cannot identify GitHub workflow attempt")
-        endpoint += f"/attempts/{attempt}"
+        run_id, attempt = self.run_id, self.attempt
+        endpoint = f"/actions/runs/{run_id}/attempts/{attempt}"
         run = self._github(endpoint)
         expected = dict(id=run_id, run_attempt=attempt, head_sha=self.commit, head_branch="main",
-                        event="push", path=_WORKFLOW, status="completed", conclusion="success")
-        _require(isinstance(run, dict) and all(run.get(key) == value for key, value in expected.items())
+                        event="push", status="completed", conclusion="success")
+        _require(isinstance(run, dict) and run.get("path") in (_WORKFLOW, _WORKFLOW + "@main")
+                 and all(run.get(key) == value for key, value in expected.items())
                  and all(isinstance(run.get(key), dict) and run[key].get("id") == self.repository_id
                          for key in ("repository", "head_repository")),
                  "CI attempt differs from the reviewed successful main workflow")
@@ -217,7 +216,7 @@ class GitHubRelease:
         jobs = [job for page in pages for job in page["jobs"]]
         _require(all(page.get("total_count") == len(jobs) for page in pages)
                  and all(isinstance(job, dict) and isinstance(job.get("name"), str)
-                         and job.get("run_id") == run_id and job.get("run_attempt") == attempt
+                         and job.get("run_id") == run_id and job.get("run_attempt", attempt) == attempt
                          and job.get("head_sha") == self.commit for job in jobs),
                  "incomplete or inconsistent CI job response")
         counts = Counter(job["name"] for job in jobs)
@@ -253,6 +252,17 @@ class GitHubRelease:
         with tempfile.TemporaryDirectory(dir=self.state.parent) as tmp:
             self._verified_checkout(self.signing_repo, entry, Path(tmp) / "checkout")
 
+    def bind_replacement(self, entry):
+        """A verified recovery link supplies an already signed, unpublished tag."""
+        with _serialized(self._lock):
+            tag = self._local_tag()
+            _require(tag and self._entry(tag) == entry, "replacement tag differs from archive")
+            self._verify_local(entry)
+            if self._record() is None:
+                self._save(dict(intent=self._intent, tag=tag, push_started=False, pushed=False,
+                                create_started=False, release_id=None, published=False))
+            self._exact(entry)
+
     def sign(self, commit):
         _require(commit == self.commit, "reviewed Git commit changed")
         with _serialized(self._lock):
@@ -281,6 +291,12 @@ class GitHubRelease:
                 self._save(record, tag=tag)
             return entry
 
+    def archive(self, entry):
+        """Preserve the signed annotated object and its exact hosting association."""
+        self._exact(entry)
+        self._verify_local(entry)
+        return dict(intent=self._intent, tag=self._git("cat-file", "tag", entry["tag"]).hex())
+
     def _remote_tag(self, entry):
         raw = self._git("ls-remote", "--tags", "--", self._origin, self._ref, self._ref + "^{}")
         if not raw:
@@ -301,7 +317,7 @@ class GitHubRelease:
         release_id = item.get("id") if isinstance(item, dict) else None
         _require(_positive(release_id)
                  and item.get("url") == f"https://api.github.com/{self._api}/releases/{release_id}"
-                 and item.get("tag_name") == self.version and item.get("target_commitish") == self.commit
+                 and item.get("tag_name") == self.version
                  and item.get("name") == self.title and item.get("body") == self.notes
                  and item.get("assets") == [] and item.get("prerelease") is False
                  and type(item.get("draft")) is bool, "GitHub release differs from reviewed association")

@@ -1,0 +1,218 @@
+# Release Witness operator runbook
+
+These operations can write to real services. Use the [offline exercise](../release_lab/INTEGRATED.md)
+to qualify the code. A passing exercise supplies no permission to commission
+a site or publish a release. Follow [RELEASING.md](../RELEASING.md) for those decisions.
+
+## Which code to use
+
+| Task | Existing implementation and source of authority | What to retain |
+| --- | --- | --- |
+| Install and verify | [Public reader](../release_lab/INSTALLED-READER.md) from the recognized independent introduction | Private reader history and exact checkout ID |
+| Release | `operate.Controller`, `publication.Publisher`, `hosting.GitHubRelease` and Git verification | Human decision, CI attempt, signed tag and policy, draft ID, receipt and public readback |
+| Renew | `Controller.renew` calls `renewal.run` with an advancing clock and the same publisher | One approval or an exact retry of the saved reservation |
+| Publish and audit | Native anonymous reads, scoped v4 uploads and [private version history](README.md) | Signed bytes outside the publisher backup, immutable version evidence and independent continuity checkpoint |
+| Observe | `watch.Service`, restricted SSH and `schedule.run` on another network | Local history, independent alerts and authenticated challenge responses |
+| Detect unfinished work | `operate.pending` on the controller | Separate Pending check and a timeout if the controller goes silent |
+| Withdraw | `operate.withdraw`, retained signed stop and manual DNS control | Emergency intent, readbacks, outcome and human receipt |
+| Recover | `InstalledReader.recover`, `recovery.verify_link` and `Controller.replacement` | Independently confirmed history and any signed transition |
+
+The original demo, shared-name publisher, local Git host, synthetic peers,
+`rehearsal` and `integrated` are test drivers. The disposable hosting and SSH
+trials informed the adapters below. Their temporary scripts, credentials and
+test identities are unnecessary. Keep the operator package off the observer
+and out of reader kits.
+
+## Prepare an attended session
+
+Use a reviewed installation and the [qualified interpreter and tools](../release_lab/README.md#reproduce-the-exercise)
+outside the source being released. Use a private working directory, restrictive
+umask and one active publisher. Run each example as a separate operation in
+a trusted local Python session with the reviewed modules importable. Supply
+the named values from the independently maintained site record and interactive
+credential custody. Never put credentials in command arguments, history, logs
+or the repository. Keep exception reporting free of locals and HTTP payloads.
+
+```python
+from release_b2 import operate
+from release_lab import contract, publication, records
+
+site = operate.Site(
+    project, profile_sha384, repository, repository_id, public_bucket_id,
+    private_bucket_id, initialization_file_id, (first_resolver, second_resolver),
+    witness_path, predecessor_sha384=previous_profile_pin,
+)
+profile, _, _ = site.load(profile_bytes, root_bytes)
+```
+
+- Confirm the project slug, exact profile SHA-384, initial TUF root, numeric
+  GitHub repository ID, owner/name and two validating HTTPS DNS endpoints
+  independently. Check the actual profile against the installation record.
+  Pin the **prior** profile SHA-384 for a replacement. Use `None` initially.
+- Use absolute `Path` objects. Keep a different witness path for every project
+  and generation on independently retained storage. Check the actual mount,
+  restore history and custody before use. A pathname cannot prove independence.
+  Preserve that database and its sibling reservation archives together.
+  Keep the publisher directory, Git journal and signing repository private.
+- Obtain fresh, scoped B2 Native v4 authorizations in memory. `writer` is
+  the authorization response for just the public bucket and
+  `<project>/routine/g<generation>/` with only `writeFiles`. `grants()`
+  returns the private reader and private history writer responses in that
+  order. Use the [custody table](README.md#custody). Use a bounded lookup
+  that raises `OSError` or `HistoryError` on failure. Never reuse an account
+  administrator grant. Confirm public bucket name, download origin, private
+  initialization version and distinct writer permissions.
+- Obtain the observer's peer name, restricted account, address, dedicated
+  identity path and known-hosts file through independent provisioning. Pin
+  the SHA-384 of that file. Verify the installed application and verifier
+  on the observer and retain the SHA-384 of the canonical signed kit envelope
+  as `installed_grant`. Check each platform's exact file ID and archive.
+  These are installation facts. A later receipt proves a policy observation.
+- `keys()` unlocks only the targets, snapshot and timestamp roles. Return a
+  mapping from those three names to pairs of signer handles in the form used
+  by `tufpath.publish`. Check them against the root. Keep root, recovery,
+  kit and stop authority offline and separate. Resolve access and unlock
+  problems before approving. Never use the fixture authority.
+
+```python
+ctl = operate.Controller(
+    site, profile_bytes, root_bytes, folder,
+    peer=peer, host=host, account=account, identity=identity,
+    known_hosts=known_hosts, host_pin=host_pin, installed_grant=installed_grant,
+    writer=writer, grants=grants, keys=keys, pending_url=pending_url,
+    initialize=False,
+)
+saved = ctl.pub.reservation()
+latest = ctl.pub.head()
+```
+
+Use `initialize=True` **once** for independently established new state with
+an absent publisher directory and unused witness path. A partial setup,
+missing file or known restore requires investigation. Never initialize over
+lost history. Compare the last decision, pending work, observer status and
+incident evidence before continuing. The latest recorded decision can be
+expired. Use `ctl.pub.active(int(time.time()))` with Python's `time` module
+to check its local lifetime. This alone does not establish permission.
+
+## Publish a reviewed source release
+
+Verify the exact candidate suite and release notes separately. Prepare a
+private bare SHA-1 Git repository with the reviewed commit, trusted local
+Git configuration, tagger name and email, and no pre-existing tag. Review the
+absolute paths of GitHub CLI, hybrid-capable ssh-keygen and the dedicated
+passphrase-protected tag key. Verify the CLI's interactive account can see
+drafts, push the tag and create and update releases, including applicable
+workflow permissions. Recording a successful job requires a push on main
+with the correct workflow and all three required jobs in one attempt.
+
+```python
+hosting = dict(signing_repo=bare, ssh=ssh_keygen, gh=gh,
+               title=title, notes=notes)
+policy = ctl.release(version, full_commit, public_signer, run_id, attempt,
+                     signing_key=tag_key_path, kit=signed_kit,
+                     locations=locations, **hosting)
+summary = ctl.pub.summary()
+```
+
+Use the exact authorized public signer string, integer run ID and attempt,
+signed kit envelope as a dictionary and ordered platform/file-ID locations.
+For later releases with the same kit omit both kit arguments. Review the
+displayed scope, predecessor digest, commit, version, signer, job results,
+notes, grant digest, locations and deadline against the retained inputs.
+Type `APPROVE` only for that decision. The tag passphrase prompt is separate.
+The signed interval starts at preview. Reading time consumes that interval.
+The recorded confirmation time and any earlier signed expiry must still
+fit the [adopted limits](../RELEASING.md).
+
+The publisher records the claim before signing. Before public writes it
+checks the private manifest and preserves the exact batch and Git association
+beside the witness. The hosting journal pins the release ID on draft creation.
+Check the remote tag and peeled commit, draft, anonymous numbered readback,
+fresh SSH challenge, promotion and fresh checkout. An existing Git tag
+determines the source even when GitHub reports a branch as the release target.
+Require the expected public association and independent reader result before
+announcing coverage. No checkout needs to execute.
+
+## Tuesday renewal and monitoring
+
+Review the current decision and alerts on Tuesday, 08:00–10:00 America/New_York.
+Call `ctl.renew()`. Confirm one unchanged decision. The helper retries transient
+failures with fresh challenges. A reserved renewal resumes without another
+approval. A change in kit, locations, release list or denials needs a separate
+material review. Do not make it part of quiet renewal. A missed window can
+leave verification unavailable. Accept lapse whenever renewal is unsafe.
+Never extend a deadline to restore availability.
+
+Schedule `operate.pending(site, profile_bytes, root_bytes, folder, pending_url)`
+separately with access to current local status, its lock and the witness.
+It needs no signing, upload or SSH capability. True indicates a problem.
+Investigate exceptions and missing pulses too. Set a provider timeout longer
+than the expected pulse interval. Keep the observer's Observation, Renewal
+and Withdrawal destinations separate. Only the independently installed
+`release_lab.watch scheduled` process sends those signals. Its forced SSH
+command accepts only `observe-v1`. Investigate silence, missing renewal,
+expiry, pending work and withdrawal independently. Confirm human receipt
+over both configured routes. A provider acknowledgment alone cannot do that.
+
+## Interruption and recovery
+
+1. Preserve the whole publisher directory, original bare repository, archive,
+   witness and independent evidence. Stop competing sessions. For an unexpired
+   release or replacement compare the saved revision and policy digest with
+   the independently retained archive. Use the original metadata and tools.
+   Reopen without initialization and call
+   `ctl.resume_release(revision, policy_digest, version, full_commit, public_signer, run_id=run_id, attempt=attempt, **hosting)`.
+   Leave the signing key out. For a pending renewal use `ctl.renew()`.
+2. A claim with no committed signed batch requires supervision. Investigate
+   before another signature. Never delete a marker to make pending work
+   disappear. A missing reply to draft creation requires exact readback.
+   A rejected or ambiguous create can remain unresolved even after repairing
+   permissions. Do not repeat the POST or infer settlement from an empty list.
+   The [numbered rules](../release_lab/NUMBERED-PUBLICATION.md) also keep
+   expired, uncertain reservations blocked. B2 supplies no settlement oracle.
+3. For withdrawal stop routine work. On the independent emergency device
+   compare the retained stop with its independently recorded SHA-384.
+   Activate the precomputed DNS hold for that profile and digest through
+   independent DNS administration. Use the emergency public writer for
+   `<project>/emergency/g<generation>/` and the private reader plus
+   emergency writer. With a separate durable emergency ledger path call
+   `operate.withdraw(site, profile_bytes, root_bytes, ledger, notice_bytes, stop_sha384, emergency_writer, emergency_grants)`.
+   Attempt both channels even during an outage. Repeat only with identical
+   notice bytes. Retain intent, outcome, exact anonymous readback and both
+   validating answers. Record any missing private history or unavailable
+   witness separately. A public stop still retires the generation.
+4. After loss or suspected rollback, latch it with
+   `publication.Continuity(site.witness).mark_restored(profile)` if available.
+   Preserve independent incident records, alerts, monitoring gaps, private
+   versions, signed decisions and clock floors. Never reset or infer clearance
+   from today's quiet endpoints. Joint loss can conceal an incident. Stay
+   stopped whenever independent clearance is unavailable.
+5. For a supervised replacement authenticate the previous `recovery.Reference`
+   and adjacent `recovery.Transition` with the old signed stop, predecessor
+   history, recovery signature, replacement reference and exact initial policy.
+   Supply the separately approved signed batch and matching pre-signed local
+   tag in a new generation. Use `ctl.replacement(prior, step, batch, run_id, attempt, **hosting)`.
+   Confirm the import against the recovery record. It cannot refresh the
+   existing signed decision. Resume a committed reservation as in step 1.
+6. For an existing reader retain the original home and authenticate a
+   separate checker. Use `installed_reader.InstalledReader` with the final
+   pinned authority, public folder `None` and the correct platform.
+   Call `client.recover(prior, steps, checkpoint, now, final_history=history, reconstruction=proof)`.
+   Supply a current independent `Checkpoint` with revision, policy SHA-384,
+   deadline, kit floor, archive SHA-384, file URL and checker SHA-384. For
+   same-generation restoration provide `recovery.Reconstruction` with the
+   authenticated policy, TUF floors, time and independently established
+   incident clearance. For transition supply each adjacent link and intervening
+   decisions. Never substitute public enrollment. Verify the resulting checkout
+   and denial history independently.
+
+## Qualification record
+
+Run the [offline suites](../release_lab/INTEGRATED.md#reproduce) with disposable
+keys. Operator tests exercise the real Git, journal and verification code with
+synthetic provider replies, a local observer and scripted confirmation.
+Record simulated time separately from elapsed machine time. For commissioning
+record actual decisions, key prompts, transfers, manual interventions, human
+time and notification receipt separately. Verify the real candidate, supported
+platforms, custody, permissions, recovery access, independent introduction,
+hosting, observer, timer, delivery and rollback under separate authorization.
