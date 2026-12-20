@@ -13,7 +13,7 @@ from . import contract as c, incidents, journal, numbered as numbered_records, r
 from .private_history import History, HistoryError, Unavailable
 from .publisher import (
     TIMESTAMP, CIResult, EmergencyStop, Indeterminate, MemoryStore, PublicationError,
-    Renewal, Review, _serialized, _stop_signal, reviewed_tag,
+    Renewal, Review, _check_release_ci, _serialized, _sign_reviewed_tag, _stop_signal,
 )
 
 __all__ = [
@@ -32,10 +32,12 @@ class Approval:
 
     request: Review | Renewal
     preview: bytes
+    approved_at: int | None = None
 
     @classmethod
-    def confirm(cls, request, displayed):
-        return cls(request, c.encode(displayed))
+    def confirm(cls, request, displayed, *, approved_at=None):
+        """Freeze the display and, when supplied, the time of the human decision."""
+        return cls(request, c.encode(displayed), approved_at)
 
 
 @dataclass(frozen=True)
@@ -255,10 +257,17 @@ class Publisher:
         for revision, raw, review in db.execute("SELECT revision, policy, review FROM decisions"):
             summary = c.decode(review)
             if summary["operation"] == "release":
-                # The approved preview precedes tag creation. Reconstruct
-                # that preview, not the later summary containing the tag.
-                summary = self._release_preview(SimpleNamespace(**summary["release_review"]),
-                                                c.decode(raw), summary["deadline"])
+                # Reconstruct the approved preview without copying its large
+                # kit and location fields into the journal a second time.
+                checked = summary["release_review"]
+                ci = (CIResult(checked["ci_project"], checked["ci_commit"],
+                               frozenset(checked["successful_jobs"]))
+                      if checked.get("ci_displayed") else None)
+                preview = self._release_preview(SimpleNamespace(**checked), c.decode(raw),
+                                                summary["deadline"], ci)
+                if "confirmed_at" in summary:
+                    preview["confirmed_at"] = summary["confirmed_at"]
+                summary = preview
             claim = self._claim(summary)
             expected[revision, "claim"] = claim
             expected[revision, "batch"] = self._manifest(db, revision, raw, claim)
@@ -487,18 +496,17 @@ class Publisher:
 
     def _release_tag(self, db, review, ci, git, now, policy, preview, intent):
         def sign(commit):
-            # reviewed_tag has checked the reviewed identities and CI before
+            # The tag gate has checked the reviewed identities and CI before
             # invoking the adapter. Never spend a reservation on rejected CI.
             self._reserve_claim(db, preview)
             journal.save(self.intent_log, intent)
-            if self.history is not None:
-                self._check_running()
-                self._quiet()
-                self._check_window(now, policy, preview["deadline"])
+            self._check_running()
+            self._quiet()
+            self._check_window(now, policy, preview["deadline"])
             return git.sign(commit)
 
-        return reviewed_tag(self.profile, review, ci, None if git is None else
-                            SimpleNamespace(sign=sign), now, policy["releases"])
+        return _sign_reviewed_tag(self.profile, review, ci, None if git is None else
+                                  SimpleNamespace(sign=sign), policy["releases"])
 
     def _check_release_intent(self, db, preview):
         intent = {key: preview[key] for key in ("scope", "previous_policy", "revision",
@@ -547,23 +555,32 @@ class Publisher:
             deadline = self._planned_deadline(proposed, planned_role_deadline)
             return self._summary(db, proposed, previous, deadline, "renewal")
 
-    def _release_preview(self, review, policy, deadline):
+    def _release_preview(self, review, policy, deadline, ci=None):
         # The signed tag object is generated locally after review. Its commit
         # and version are reviewed here, and the adapter verifies the full entry.
-        return dict(scope=self.scope.copy(), operation="release",
-                    previous_policy=policy["previous"], revision=policy["revision"],
-                    approved=policy["approved"], deadline=deadline, version=review.version,
-                    commit=review.commit, kit=policy["kit"], locations=policy["locations"])
+        preview = dict(scope=self.scope.copy(), operation="release",
+                       previous_policy=policy["previous"], revision=policy["revision"],
+                       approved=policy["approved"], deadline=deadline, version=review.version,
+                       commit=review.commit, kit=policy["kit"], locations=policy["locations"])
+        if ci is not None:
+            preview["ci"] = dict(project=ci.project, commit=ci.commit,
+                                 successful_jobs=sorted(ci.successful_jobs))
+        return preview
 
-    def preview_release(self, review, planned_role_deadline, *, kit=None, locations=None):
+    def preview_release(self, review, planned_role_deadline, *, ci=None, kit=None, locations=None):
         """Display the release identity, material inputs and effective deadline."""
         with _serialized(self.path) as db:
             now = self._start(review.approved_at)
             previous = self._predecessor(db, now, release=True)
-            self._check_review(review, previous, now)
+            self._check_review(review, previous)
+            now = self._now(now)
+            if review.approved_at > now:
+                raise PublicationError("review request is ahead of the publisher clock")
+            if ci is not None:
+                _check_release_ci(self.profile, review, ci)
             proposed = self._new_policy(previous, now, kit, locations)
             deadline = self._planned_deadline(proposed, planned_role_deadline)
-            preview = self._release_preview(review, proposed, deadline)
+            preview = self._release_preview(review, proposed, deadline, ci)
             self._check_release_intent(db, preview)
             return records.decode(c.encode(preview), 512000)
 
@@ -653,16 +670,25 @@ class Publisher:
                        self._summary(db, policy, None, deadline, "recovery"))
             return policy
 
-    def _check_review(self, review, previous, now):
+    def _check_review(self, review, previous):
         revision = 0 if previous is None else previous["revision"]
         if (type(review.generation) is not int or type(review.expected_revision) is not int
                 or type(review.approved_at) is not int):
             raise PublicationError("approval numeric fields must be integers")
-        if (review.project, review.generation, review.expected_revision, review.approved_at) != (
-                self.scope["project"], self.scope["generation"], revision, now):
-            raise PublicationError("approval must match project, generation, predecessor and current time")
+        c.integer(review.approved_at)
+        if (review.project, review.generation, review.expected_revision) != (
+                self.scope["project"], self.scope["generation"], revision):
+            raise PublicationError("approval must match project, generation and predecessor")
         if previous is None and (type(review) is not Review or self.scope["generation"] != 1):
             raise PublicationError("first publication requires a reviewed release or independent recovery")
+
+    @staticmethod
+    def _check_approval_time(displayed, confirmed, now, deadline):
+        c.integer(confirmed)
+        if not displayed <= confirmed <= now:
+            raise PublicationError("confirmation must follow display and match the publisher clock")
+        if now >= deadline:
+            raise PublicationError("reviewed approval is outside its validity interval")
 
     @staticmethod
     def _needs_preflight(policy, previous):
@@ -679,7 +705,7 @@ class Publisher:
             raise Indeterminate("kit and location preflight did not confirm availability and observer readiness")
 
     def _prepare(self, operation, review, now, ci=None, git=None, kit=None, locations=None,
-                 change=None, preview=None):
+                 change=None, preview=None, confirmed_at=None):
         with _serialized(self.path) as db:
             now = self._start(now)
             expected_review = {"release": Review, "renewal": Renewal, "change": Change}[operation]
@@ -688,24 +714,37 @@ class Publisher:
             if operation in {"release", "renewal"} and type(preview) is not dict:
                 raise PublicationError(f"{operation} requires its approved preview")
             previous = self._predecessor(db, now, release=operation == "release")
-            approved = review.approved_at if operation == "renewal" and self.clock is not None else now
-            self._check_review(review, previous, approved)
+            self._check_review(review, previous)
             entry = None
             if operation == "change":
                 policy = records.decode(c.encode(change), 512000)
+                approved, confirmed_at = policy["approved"], review.approved_at
+                c.integer(approved)
                 expected_deadline = self._planned_deadline(policy, review.deadline)
                 if (review.policy_digest != c.digest(c.encode(policy)) or
                         expected_deadline != review.deadline):
                     raise PublicationError("material policy differs from approval; obtain a fresh review")
+                self._check_approval_time(approved, confirmed_at, now, expected_deadline)
             else:
+                # Keep the signed interval anchored to its display even if
+                # confirmation or reservation takes place later.
+                approved = preview.get("approved")
+                c.integer(approved)
+                if (operation == "release" and review.approved_at > approved or
+                        operation == "renewal" and review.approved_at != approved):
+                    raise PublicationError(f"{operation} differs from preview; obtain a fresh review")
+                confirmed_at = now if confirmed_at is None else confirmed_at
                 policy = records.decode(c.encode(self._new_policy(previous, approved, kit, locations)),
                                         512000)
                 expected_deadline = self._planned_deadline(policy, preview.get("deadline"))
+                self._check_approval_time(approved, confirmed_at, now, expected_deadline)
                 if operation == "release":
-                    expected = self._release_preview(review, policy, expected_deadline)
+                    displayed_ci = ci if "ci" in preview else None
+                    expected = self._release_preview(review, policy, expected_deadline, displayed_ci)
                     if c.encode(expected) != c.encode(preview):
                         raise PublicationError("release differs from preview; obtain a fresh review")
                     intent = self._check_release_intent(db, expected)
+                    expected["confirmed_at"] = confirmed_at
                     # Check all known policy fields before creating an immutable tag.
                     candidate = dict(version=review.version, commit=review.commit,
                                      signer=self.profile["signers"][0], tag="0" * 40)
@@ -744,6 +783,7 @@ class Publisher:
             self._check_window(now, policy, expected_deadline)
             if operation != "release":
                 expected = self._summary(db, policy, previous, expected_deadline, operation)
+                expected["confirmed_at"] = confirmed_at
                 self._reserve_claim(db, expected)
             if self.history is not None:
                 self._check_running()
@@ -759,10 +799,12 @@ class Publisher:
             self._check_running()
             self._check_window(now, policy, deadline)
             summary = self._summary(db, policy, previous, deadline, operation)
+            summary["confirmed_at"] = confirmed_at
             if self.numbered is not None and entry is not None:
                 summary["release_review"] = dict(version=review.version, commit=review.commit,
                                                  ci_project=ci.project, ci_commit=ci.commit,
-                                                 successful_jobs=sorted(ci.successful_jobs))
+                                                 successful_jobs=sorted(ci.successful_jobs),
+                                                 ci_displayed="ci" in expected)
             self._save(db, policy, raw, contents, deadline, _PENDING, entry, summary)
         self._record_batch(revision, raw, expected)
 
@@ -770,7 +812,7 @@ class Publisher:
         if type(approval) is not Approval:
             raise PublicationError("release requires a confirmed preview")
         self._prepare("release", approval.request, now, ci, git, kit, locations,
-                      preview=c.decode(approval.preview))
+                      preview=c.decode(approval.preview), confirmed_at=approval.approved_at)
         return self.resume(now, git)
 
     def reserve_renewal(self, approval: Approval, now):
@@ -778,7 +820,7 @@ class Publisher:
         if type(approval) is not Approval:
             raise PublicationError("renewal requires a confirmed preview")
         self._prepare("renewal", approval.request, now,
-                      preview=c.decode(approval.preview))
+                      preview=c.decode(approval.preview), confirmed_at=approval.approved_at)
 
     def renew(self, approval: Approval, now):
         self.reserve_renewal(approval, now)
