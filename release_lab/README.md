@@ -1,11 +1,12 @@
 # Offline release authentication lab
 
-This is a review fixture for maintainers. It signs synthetic source releases, verifies
-an exact Git checkout and demonstrates withdrawal and recovery. It cannot install
-or authorize a real release. The scanner has no dependency on this lab.
+The exercises here use synthetic releases and disposable authority. The reader,
+observer and [attended operator](../release_b2/OPERATIONS.md) reuse the checked
+records and decision logic. Keep exercise drivers out of live operations.
+The scanner has no dependency on this code.
 
 For the prospective [reader command](INSTALLED-READER.md), the offline
-tests use synthetic sources. Only a separately built public reader uses
+tests use synthetic sources. The separately built public reader uses
 live HTTPS and Git. No public reader has been commissioned.
 
 ## Candidate 02

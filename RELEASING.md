@@ -176,8 +176,9 @@ enabling it. Keep approval and signing authority, the independent installation
 reference and recovery custody outside GitHub's control. Use one active
 publisher and separate routine, emergency and recovery privileges. Recheck the
 actual permissions before enabling writes. The [release lab](release_lab/README.md)
-exercises these controls with fixtures. Use the separately qualified deployment
-procedure for live operations.
+exercises these controls with fixtures. Use the [operator runbook](release_b2/OPERATIONS.md) for the attended
+interface and its separate commissioning checks. Only a separately qualified
+deployment can be used for live operations.
 
 For each release, the maintainer reviews the version, project, full commit ID,
 checks, kit, authorized locations, predecessor policy and intended changes.

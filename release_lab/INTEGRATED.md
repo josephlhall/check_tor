@@ -15,6 +15,7 @@ or inert fallback for the integrated run.
 
 ```sh
 python -B -m unittest discover -s release_lab -t . -v
+python -B -m unittest -v release_b2.test_history release_b2.test_hosting release_b2.test_operate
 python -B -m release_lab.rehearsal
 python -B -m release_lab.rehearsal
 python -B -m release_lab.integrated "$LAB_KIT_INPUTS"

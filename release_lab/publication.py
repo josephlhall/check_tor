@@ -18,7 +18,7 @@ from .publisher import (
 
 __all__ = [
     "Approval", "CIResult", "Change", "Continuity", "EmergencyStop", "HistoricalEvidence",
-    "Indeterminate", "MemoryStore", "NumberedPublication", "PendingStatus", "PublicationError",
+    "Indeterminate", "MemoryStore", "NumberedPublication", "PendingLedger", "PendingStatus", "PublicationError",
     "Publisher", "Renewal", "Review", "StalledReservation", "TIMESTAMP",
 ]
 
@@ -28,7 +28,7 @@ _PENDING, _CONFIRMED, _HISTORY = 0, 1, 2
 
 @dataclass(frozen=True)
 class Approval:
-    """One simulated human decision, frozen independently of mutable display inputs."""
+    """One human decision, frozen independently of mutable display inputs."""
 
     request: Review | Renewal
     preview: bytes
@@ -156,6 +156,7 @@ class NumberedPublication:
     continuity: Continuity
     settlement: Callable[[tuple[str, ...]], tuple[str, ...] | None] | None = None
     history: History | None = field(kw_only=True)
+    preserve: Callable[[int, bytes, dict[str, bytes], bytes, object, bytes | None], None] | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,43 @@ class PendingStatus:
     deadline: int
     expired: bool
     policy_digest: str
+
+
+@dataclass(frozen=True)
+class PendingLedger:
+    """Open existing status without initializing publication or restarting the SSH gate."""
+
+    path: Path
+    scope: dict
+    continuity: Continuity
+
+    def pending_status(self, now):
+        c.integer(now)
+        if not self.path.is_file() or self.path.is_symlink():
+            raise Indeterminate("publisher ledger missing")
+        try:
+            return self._status(now)
+        except sqlite3.Error:
+            raise Indeterminate("publisher ledger unreadable") from None
+
+    def _status(self, now):
+        db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            db.execute("BEGIN")
+            identity = db.execute("SELECT profile FROM identity WHERE id=1").fetchone()
+            if identity is None or records.scope(c.decode(identity[0])) != self.scope:
+                raise Indeterminate("wrong publisher ledger")
+            floor = self.continuity.check(self.scope, Publisher._fingerprint(db), report=True)
+            marker = self.path.with_name(self.path.name + ".claim")
+            if marker.exists():
+                intent = c.decode(marker.read_bytes())
+                c.integer(intent.get("revision"))
+                if (intent.get("scope") != self.scope or not db.execute(
+                        "SELECT 1 FROM decisions WHERE revision=?", (intent.get("revision"),)).fetchone()):
+                    raise Indeterminate("unresolved publication claim")
+            return Publisher._pending(db, now, floor)
+        finally:
+            db.close()
 
 
 class Publisher:
@@ -279,6 +317,10 @@ class Publisher:
     def _reserve_claim(self, db, review):
         if self.history is not None:
             revision, claim = review["revision"], self._claim(review)
+            if self.numbered.preserve is not None:
+                # A process can die between the private claim and the SQLite
+                # commit. The independent timer must still report pending work.
+                journal.save(self.path.with_name(self.path.name + ".claim"), review)
             self._private(self.history.append, revision, "claim", claim)
             self._compare_history(db, (revision, claim))
 
@@ -291,13 +333,14 @@ class Publisher:
                 body = self._manifest(db, revision, raw, self._claim(review))
                 self._private(self.history.append, revision, "batch", body)
 
-    def _fingerprint(self, db):
+    @staticmethod
+    def _fingerprint(db):
         row = db.execute("SELECT revision, policy, release, deadline, status, review, observation "
                          "FROM decisions ORDER BY revision DESC LIMIT 1").fetchone()
         if row is None:
             return None
         revision, raw, entry, deadline, status, review, receipt = row
-        measurements = {name: c.digest(body) for name, body in self._batch(db, revision).items()}
+        measurements = {name: c.digest(body) for name, body in Publisher._batch(db, revision).items()}
         return c.digest(c.encode(dict(
             revision=revision, policy=c.digest(raw), entry=None if entry is None else c.digest(entry),
             deadline=deadline, status=status, review=c.digest(review), measurements=measurements,
@@ -400,15 +443,21 @@ class Publisher:
 
     def pending_status(self, now):
         """Read current reservation status without invoking publication or I/O adapters."""
+        if self.numbered is not None and self.numbered.preserve is not None:
+            return PendingLedger(self.path, self.scope, self.numbered.continuity).pending_status(now)
         c.integer(now)
         if not self.path.is_file():
             raise Indeterminate("publisher reservation ledger unavailable")
         try:
             with _serialized(self.path) as db:
                 floor = self._check_continuity(db, report=True)
-                row = self._row(db, _PENDING)
+                return self._pending(db, now, floor)
         except (sqlite3.Error, OSError):
             raise Indeterminate("publisher reservation ledger unavailable") from None
+
+    @staticmethod
+    def _pending(db, now, floor):
+        row = Publisher._row(db, _PENDING)
         if row is None:
             return None
         return PendingStatus(row[0], row[3], max(now, floor) >= row[3], c.digest(row[1]))
@@ -432,7 +481,8 @@ class Publisher:
                 row = db.execute("SELECT review FROM decisions WHERE revision=?", (revision,)).fetchone()
             return c.decode(row[0]) if row is not None else None
 
-    def _batch(self, db, revision):
+    @staticmethod
+    def _batch(db, revision):
         return dict(db.execute("SELECT name, contents FROM batch WHERE revision=?", (revision,)))
 
     def _fetch(self, raw, objects, now, previous=None):
@@ -555,6 +605,23 @@ class Publisher:
             deadline = self._planned_deadline(proposed, planned_role_deadline)
             return self._summary(db, proposed, previous, deadline, "renewal")
 
+    def preview_change(self, now, planned_role_deadline, *, kit=None, locations=None, denied=None):
+        """Review a successor with explicit material changes and no new release."""
+        with _serialized(self.path) as db:
+            now = self._start(now)
+            previous = self._predecessor(db, now)
+            if previous is None:
+                raise Indeterminate("no settled predecessor for change")
+            proposed = self._new_policy(previous, now, kit, locations)
+            if denied is not None:
+                proposed["denied"] = denied
+            policy = records.policy(self.profile, c.encode(proposed), now, previous)
+            self._check_historical_drafts(db, policy["denied"])
+            deadline = self._planned_deadline(policy, planned_role_deadline)
+            summary = self._summary(db, policy, previous, deadline, "change")
+            c.require(summary["changes"], "no material change")
+            return policy, summary
+
     def _release_preview(self, review, policy, deadline, ci=None):
         # The signed tag object is generated locally after review. Its commit
         # and version are reviewed here, and the adapter verifies the full entry.
@@ -598,7 +665,7 @@ class Publisher:
                        ((revision, name, physical[name]) for name in names))
         self._advance_continuity(db, before)
 
-    def reserve_replacement(self, prior, step, batch, ci, now):
+    def reserve_replacement(self, prior, step, batch, ci, now, *, confirm=None):
         """Reserve a supervised adjacent generation before any remote mutation.
 
         The prior reference and the exact signed input archive are supplied
@@ -624,6 +691,7 @@ class Publisher:
                       ci.project == self.profile["project"] and ci.commit == entry["commit"]
                       and set(self.profile["jobs"]) <= ci.successful_jobs, "replacement CI or release")
             raw = step.initial
+            batch = batch.copy()
             c.require(set(batch) == self._names(1, raw), "incomplete replacement archive")
             deadline = self._fetch(raw, batch, now)
             self._check_window(self._start(now), policy, deadline)
@@ -631,6 +699,13 @@ class Publisher:
             summary.update(authority_changed=True, checkpoint=c.digest(step.checkpoint),
                            commit=entry["commit"], jobs=sorted(ci.successful_jobs))
             self._compare_history(db)
+            if confirm is not None:
+                summary["objects"] = {name: records.H(body) for name, body in batch.items()}
+                displayed = self._start(now)
+                self._check_window(displayed, policy, deadline)
+                imported = confirm(c.decode(c.encode(summary)))
+                self._check_approval_time(displayed, imported, self._start(now), deadline)
+                summary["imported_at"] = imported
             self._reserve_claim(db, summary)
             self._check_window(self._start(now), policy, deadline)
             self._save(db, policy, raw, batch, deadline, _PENDING, entry, summary)
@@ -985,6 +1060,10 @@ class Publisher:
             if material:
                 self._preflight(policy, guard())
                 guard()
+            batch = self._batch(db, revision)
+            if self.numbered is not None and self.numbered.preserve is not None:
+                self.numbered.preserve(revision, raw, batch.copy(), pending[5], git, entry_bytes)
+                guard()
             if entry_bytes is not None:
                 if git is None:
                     raise PublicationError("release reconciliation requires its Git adapter")
@@ -995,7 +1074,6 @@ class Publisher:
                     git.verify(entry, "remote")
                 else:
                     self._stage_numbered_git(git, entry, revision, guard)
-            batch = self._batch(db, revision)
             timestamp = TIMESTAMP if self.numbered is None else numbered_records.slot(revision)
             predecessor = (None if prior is None or self.numbered is not None
                            else self._batch(db, prior[0])[TIMESTAMP])
