@@ -41,18 +41,6 @@ if [[ $reproducible == 1 ]]; then
         CHECK_TOR_PROBE_ARGS+=(--noproxy '')
     fi
 fi
-# These are local invocation/configuration/resource failures, not observations
-# of a negative site response. Exit 23 is expected only when our finite body
-# sink deliberately reaches its cap; otherwise it is a local write failure.
-check_local_transport() {
-    case $probe_exit in
-        1|2|3|4|26|27|43|45|48|53|54|58|59|66|77|82|126|127) return 1 ;;
-        23) (( probe_body_limited )) || return 1 ;;
-    esac
-    (( probe_exit < 128 )) || return 1
-    return 0
-}
-
 tag=""
 [[ $route == tor ]] && tag="c${RANDOM}x${RANDOM}"
 # File/setup failures must not masquerade as transport observations.

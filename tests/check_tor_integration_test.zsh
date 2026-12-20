@@ -115,6 +115,7 @@ probe_number=0
 print -r -- "$probe_number" > "$CHECK_TOR_FAKE_STATE"
 
 code=200
+result=0
 case $CHECK_TOR_FAKE_SCENARIO in
     all_pass|preflight_*)
         code=200
@@ -132,12 +133,17 @@ case $CHECK_TOR_FAKE_SCENARIO in
     tor_header_failure|tor_classifier_failure)
         code=200
         ;;
-    control_header_failure)
+    tor_write_failure)
+        (( probe_number == 2 )) && result=23
+        ;;
+    control_header_failure|control_write_failure)
         if (( probe_number > 1 )) && [[ -n "$proxy_user" ]]; then
             code=403
+        elif [[ $CHECK_TOR_FAKE_SCENARIO == control_write_failure && -z "$proxy_user" ]]; then
+            result=23
         fi
         ;;
-    persistent_tor_block|large_control)
+    persistent_tor_block|large_control|control_write_cutoff)
         [[ -n "$proxy_user" ]] && code=403
         ;;
     inconclusive_control)
@@ -146,7 +152,7 @@ case $CHECK_TOR_FAKE_SCENARIO in
     oversized_body)
         code=403
         ;;
-    large_success)
+    large_success|tor_write_cutoff)
         code=200
         ;;
     *)
@@ -156,13 +162,20 @@ case $CHECK_TOR_FAKE_SCENARIO in
 esac
 
 print -r -- "HTTP/2 $code" > "$header_file"
+# A closed body sink makes curl report a write error, not die on SIGPIPE.
+trap '' PIPE
 if [[ "$CHECK_TOR_FAKE_SCENARIO" == oversized_body ]]; then
     # Simulate a response of unknown length that exceeds the default cap.
-    printf '%*s' 11534336 '' > "$body_file"
+    printf '%*s' 11534336 '' > "$body_file" || result=23
+elif [[ $CHECK_TOR_FAKE_SCENARIO == tor_write_cutoff ||
+        ( $CHECK_TOR_FAKE_SCENARIO == control_write_cutoff && -z "$proxy_user" ) ]]; then
+    # Model curl exit 23 with a sink that captured exactly the test's cap.
+    printf '%32s' cutoff > "$body_file"
+    result=23
 elif [[ "$CHECK_TOR_FAKE_SCENARIO" == large_success ||
       ( "$CHECK_TOR_FAKE_SCENARIO" == large_control && -z "$proxy_user" ) ]]; then
     # This response fits the new default but exceeds the historical cap.
-    printf '%*s' 2097152 '' > "$body_file"
+    printf '%*s' 2097152 '' > "$body_file" || result=23
 elif (( code == 403 )); then
     print -r -- "error code: 1020" > "$body_file"
 else
@@ -170,6 +183,7 @@ else
 fi
 
 printf '%s\t0\t0.1\t%s\t\n' "$code" "$url"
+exit "$result"
 FAKE_CURL
 chmod +x "$FAKE_BIN/curl"
 
@@ -602,6 +616,25 @@ assert_contains "JSONL cutoff has no control" \
     '"clearnet_control":{"enabled":true,"performed":false,"verdict":null}' "$scanner_stdout"
 assert_contains "JSONL cutoff is not Tor-specific" '"tor_specific":null' "$scanner_stdout"
 
+for cutoff_format in text jsonl; do
+    run_scanner tor_write_cutoff "$oversized_case/targets.txt" "$oversized_case/$cutoff_format-tor" \
+        "$cutoff_format" --max-body-bytes 32
+    assert_eq "$cutoff_format bounded Tor write cutoff completes" 0 "$scanner_status"
+    assert_contains "$cutoff_format bounded Tor write cutoff detail" "32 byte inspection limit" "$scanner_stdout"
+    assert_eq "$cutoff_format bounded Tor write cutoff uses one probe" 1 \
+        "$(< "$oversized_case/$cutoff_format-tor/curl.state")"
+done
+assert_contains "JSONL bounded Tor write cutoff is WARN" '"verdict":"WARN"' "$scanner_stdout"
+assert_contains "JSONL bounded Tor write cutoff flag" '"body_limited":true' "$scanner_stdout"
+
+run_scanner control_write_cutoff "$oversized_case/targets.txt" "$oversized_case/control" \
+    jsonl --max-body-bytes 32
+assert_eq "bounded control write cutoff completes" 0 "$scanner_status"
+assert_contains "bounded control write cutoff is inconclusive" \
+    '"clearnet_control":{"enabled":true,"performed":true,"verdict":"WARN"},"tor_specific":null' "$scanner_stdout"
+assert_eq "bounded control write cutoff uses three Tor probes and one control" 4 \
+    "$(< "$oversized_case/control/curl.state")"
+
 run_scanner large_success "$oversized_case/targets.txt" "$oversized_case" jsonl
 assert_eq "default cap permits a 2 MiB response" 0 "$scanner_status"
 assert_contains "large complete response passes" '"verdict":"PASS"' "$scanner_stdout"
@@ -666,14 +699,15 @@ fault_case="$TEST_TMP/local-fault"
 mkdir "$fault_case"
 print -r -- $'prior.example.test\ninterrupted.example.test\nunattempted.example.test' > "$fault_case/targets.txt"
 for fault_format in text jsonl; do
-    for fault_scenario in tor_header_failure tor_classifier_failure control_header_failure; do
+    for fault_scenario in tor_header_failure tor_classifier_failure tor_write_failure \
+                          control_header_failure control_write_failure; do
         case_dir="$fault_case/$fault_format/$fault_scenario"
         run_scanner "$fault_scenario" "$fault_case/targets.txt" "$case_dir" "$fault_format"
         assert_eq "$fault_format $fault_scenario status" 1 "$scanner_status"
         assert_eq "$fault_format $fault_scenario diagnostic" \
             "[ERROR] Local response processing failed for target 2 of 3. Scan stopped." "$scanner_stderr"
         fault_calls=3
-        [[ $fault_scenario == control_header_failure ]] && fault_calls=6
+        [[ $fault_scenario == control_* ]] && fault_calls=6
         assert_eq "$fault_format $fault_scenario stops issuing requests" "$fault_calls" \
             "$(wc -l < "$case_dir/curl.log" | tr -d ' ')"
         assert_contains "$fault_format $fault_scenario retains earlier record" "prior.example.test" "$scanner_stdout"

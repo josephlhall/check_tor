@@ -322,6 +322,18 @@ probe_measure_body() {
     fi
 }
 
+# These are local invocation/configuration/resource failures, not observations
+# of a negative site response. Exit 23 is expected only when our finite body
+# sink deliberately reaches its cap; otherwise it is a local write failure.
+check_local_transport() {
+    case $probe_exit in
+        1|2|3|4|26|27|43|45|48|53|54|58|59|66|77|82|126|127) return 1 ;;
+        23) (( probe_body_limited )) || return 1 ;;
+    esac
+    (( probe_exit < 128 )) || return 1
+    return 0
+}
+
 # probe <url> <circuit-tag|""> <timeout>
 # An empty circuit tag omits the explicit Tor proxy; ambient proxy settings
 # still apply unless the detailed bridge supplies reproducible routing rules.
@@ -663,7 +675,7 @@ tor_preflight() {
 }
 
 classify_scan_probe() {
-    (( ! probe_local_failure )) || return 1
+    (( ! probe_local_failure )) && check_local_transport || return 1
     # A valid unredirected PASS can leave classify with an arithmetic status
     # of 1. The explicit failure flag and verdict carry its result.
     classify || true

@@ -338,8 +338,10 @@ file outside the repository.
 JSONL v1 writes one JSON object per input occurrence, then a summary. A
 failure before the scan begins leaves stdout empty. Both text and JSONL v1
 return `0` for a completed scan regardless of the verdicts and `1` for an
-invocation, input, dependency, Tor preflight, or local response processing
-failure. If processing fails on either route during the scan, the scanner
+invocation, input, dependency, Tor preflight, or local request processing
+failure. A curl setup or write failure can stop the scan. A write error
+caused by the configured body cutoff remains a `WARN` observation. If local
+processing fails on either route during the scan, the scanner
 reports the error on stderr, stops issuing requests, and leaves earlier
 complete target results on stdout. It omits the affected target and the
 completion summary. Check the exit status and final summary before treating

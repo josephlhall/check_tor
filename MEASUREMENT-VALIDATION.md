@@ -322,7 +322,8 @@ review concerns the ordinary text and v1 paths.
   reported comparisons used the structured outcomes and retained the
   incomplete cases. [Approved reference settings](https://github.com/josephlhall/check_tor/issues/41).
 - The [reference lab qualification](reference-lab/QUALIFICATION.md) reports
-  `d7426bb` (`v1.9.2`) and its 20-second startup limit. In the reported
+  `d7426bb` and its 20-second startup limit. That revision was later included
+  in `v1.9.2` (tagged commit `7e59953`). In the reported
   Tor-exit-list comparison, the scanner recorded three Tor refusals and a
   passing direct control, with origin evidence corroborating the treatment
   difference. The reported navigation and HTTP 202 comparisons also have
