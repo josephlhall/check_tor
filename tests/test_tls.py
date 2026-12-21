@@ -288,7 +288,7 @@ class LocalTLSTests(unittest.TestCase):
         self.assertEqual(record["curl_exit"], 28, record)
         self.assertIsNone(record["http_status"], record)
         self.assertEqual(record["verdict"], "TIMEOUT", record)
-        self.assertIn("no response in 2s", record["detail"])
+        self.assertEqual(record["detail"], "request timed out (2s limit)")
 
     def test_stall_after_tls_handshake(self):
         context = self.server_context("matching")
@@ -304,7 +304,7 @@ class LocalTLSTests(unittest.TestCase):
         self.assertEqual(record["curl_exit"], 28, record)
         self.assertIsNone(record["http_status"], record)
         self.assertEqual(record["verdict"], "TIMEOUT", record)
-        self.assertIn("TLS completed, then stalled for 2s", record["detail"])
+        self.assertEqual(record["detail"], "TLS completed, request timed out (2s limit)")
 
     def test_empty_http_reply(self):
         with self.fault_probe("http") as (listener, process, _):

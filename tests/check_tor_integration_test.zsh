@@ -359,6 +359,8 @@ assert_contains "help documents proxy setting" "--proxy HOST:PORT" "$(< "$cli_ca
 assert_contains "help documents preflight timeout" "--timeout-preflight SECONDS" "$(< "$cli_case/help.out")"
 assert_contains "help documents target body default" "1 byte–10 MiB (default: 10 MiB)" "$(< "$cli_case/help.out")"
 assert_contains "help documents no-clearnet setting" "--no-clearnet" "$(< "$cli_case/help.out")"
+assert_contains "help documents incomplete scans" "local processing failure" "$(< "$cli_case/help.out")"
+assert_contains "help warns about partial results" "earlier results without a summary" "$(< "$cli_case/help.out")"
 assert_eq "help stderr" "" "$(< "$cli_case/help.err")"
 assert_eq "missing argument status" 1 "$missing_status"
 assert_eq "missing argument stdout" "" "$(< "$cli_case/missing.out")"
@@ -681,7 +683,8 @@ for preflight_format in text jsonl; do
             assert_contains "$preflight_format timeout diagnostic" \
                 "Tor startup check timed out after 31 seconds." "$scanner_stderr"
         else
-            assert_contains "$preflight_format $preflight_scenario diagnostic" "Tor connection failed" "$scanner_stderr"
+            assert_contains "$preflight_format $preflight_scenario diagnostic" "Tor startup check failed" "$scanner_stderr"
+            assert_contains "$preflight_format $preflight_scenario proxy guidance" "--proxy" "$scanner_stderr"
         fi
     done
 done

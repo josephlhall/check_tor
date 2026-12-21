@@ -84,6 +84,7 @@ assert_classify "empty reply" 52 000 DROP
 assert_classify "truncated transfer" 18 000 DROP
 assert_classify "timeout" 28 000 TIMEOUT
 assert_classify "connect failure" 7 000 TIMEOUT
+assert_eq "connection failure does not imply an elapsed timeout" "could not connect" "$detail"
 assert_classify "redirect follow limit" 47 000 WARN
 assert_contains "redirect stop is inconclusive" "subsequent access unobserved" "$detail"
 assert_classify "unexpected curl failure" 42 000 WARN
@@ -98,12 +99,12 @@ assert_eq "body cutoff is not blocky" 1 "$?"
 reset_probe
 probe_exit=28 probe_timeout=12 probe_tls=0
 classify
-assert_contains "pre-TLS timeout detail" "no response in 12s" "$detail"
+assert_eq "pre-TLS timeout detail" "request timed out (12s limit)" "$detail"
 
 reset_probe
 probe_exit=28 probe_timeout=12 probe_tls=0.25
 classify
-assert_contains "post-TLS timeout detail" "TLS completed, then stalled for 12s" "$detail"
+assert_eq "post-TLS timeout detail" "TLS completed, request timed out (12s limit)" "$detail"
 
 reset_probe
 probe_exit=97 probe_err="connection refused"
@@ -116,6 +117,7 @@ assert_classify "HTTP 401" 0 401 FAIL
 assert_classify "HTTP 403" 0 403 FAIL
 assert_classify "HTTP 202" 0 202 CHALLENGE
 assert_classify "HTTP 429" 0 429 RATELIMIT
+assert_eq "429 leaves the rate-limit cause open" "HTTP 429 — too many requests" "$detail"
 assert_classify "HTTP 503 without WAF" 0 503 WARN
 assert_classify "unfollowed redirect" 0 302 WARN
 assert_classify "unexpected HTTP status" 0 418 WARN
