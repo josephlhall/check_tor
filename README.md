@@ -439,7 +439,8 @@ Browse [release notes](https://github.com/josephlhall/check_tor/releases)
 on GitHub. For covered versions, [verify a Git checkout](VERIFYING.md)
 before running it. This verification does not cover GitHub’s ZIP or
 tarball downloads. The [release guide](RELEASING.md) explains the
-maintainer workflow.
+maintainer workflow. For email or Signal messages such as “G1 Renewal is
+DOWN”, see the [Release Witness alert guide](ALERTS.md).
 
 Created by [Joseph Lorenzo Hall](https://josephhall.org/), 2026. The project
 is dedicated to the public domain under [CC0 1.0 Universal](LICENSE).

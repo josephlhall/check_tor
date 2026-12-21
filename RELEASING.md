@@ -288,6 +288,10 @@ Tuesday, with a longer outage if metadata expires earlier or recovery is
 delayed. Accept the outage when the checks needed for renewal cannot be
 completed safely.
 
+For a Healthchecks email or Signal message, look up the check name in the
+[Release Witness alert guide](ALERTS.md). It covers G1 Observation, G1 Renewal,
+G1 Withdrawal and G1 Pending, including what an UP message confirms.
+
 Monitor missed renewal, silence, impending expiry, expiry, unresolved
 publication and withdrawal separately. Check operator receipt as well as
 notification acceptance. Shared notification infrastructure can hide both
