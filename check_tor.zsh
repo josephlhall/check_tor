@@ -19,19 +19,15 @@ source "$CHECK_TOR_DIR/check_tor_core.zsh"
 # Host and port of the Tor SOCKS proxy.
 TOR_PROXY="localhost:9050"
 
-# A site is only declared blocked after failing on this many different Tor
-# circuits. Fresh circuits come from varying the SOCKS credentials: Tor's
-# default IsolateSOCKSAuth forbids streams with different credentials from
-# sharing a circuit, so no ControlPort is needed. Note this guarantees a
-# separate *circuit*, not a different exit relay—two circuits can
-# independently pick the same exit, so a repeat failure is suggestive of a
-# site-wide policy rather than proof of one.
+# Count attempts. Varying SOCKS credentials requests circuit isolation with
+# Tor's default IsolateSOCKSAuth. We observe neither circuit identities nor
+# distinct exits, so a retry cannot establish why an outcome changed.
 MAX_CIRCUITS=3
 
 # Per-request timeouts, in seconds.
 TIMEOUT_FIRST=180     # first attempt over Tor
-TIMEOUT_RETRY=180     # retries on fresh circuits
-TIMEOUT_CLEARNET=20   # control request without Tor
+TIMEOUT_RETRY=180     # subsequent Tor attempts
+TIMEOUT_CLEARNET=20   # comparison without the configured Tor proxy
 # Disabling the control suppresses the Tor-specific inference, not the
 # underlying verdict from the automated Tor probes.
 CLEARNET_ENABLED=1
@@ -194,7 +190,8 @@ usage() {
     print -r -- ""
     print -r -- "Exit status:"
     print -r -- "  0  Scan completed, regardless of findings."
-    print -r -- "  1  Invocation, input, dependency, or Tor preflight failure."
+    print -r -- "  1  Invocation, input, dependency, Tor preflight, or local processing failure."
+    print -r -- "     Text and JSONL v1 can retain earlier results without a summary."
     print -r -- "  2  Invalid detailed-mode arguments."
     print -r -- "  3  Detailed paired-cautious policy omitted work after HTTP 429."
 }
@@ -645,7 +642,7 @@ tor_preflight() {
         echo "Performing pre-flight check to ensure Tor is running..."
     fi
     # This checks more than whether a SOCKS port accepts connections: Tor's service
-    # confirms that the request emerged from its network and reports the exit IP.
+    # must confirm the Tor route. The exit IP is optional display data.
     tor_http_code=$(probe_curl -q -s -o >(probe_body_sink "$PREFLIGHT_BODY_BYTES") \
         --socks5-hostname "$TOR_PROXY" --max-time "$PREFLIGHT_TIMEOUT" \
         -w '%{http_code}' https://check.torproject.org/api/ip 2>/dev/null) || true
@@ -666,7 +663,7 @@ tor_preflight() {
         || [[ $tor_http_code != 200 ]] \
         || ! tor_check=$(<"$BODY") \
         || ! [[ $tor_check =~ $affirmative && $MATCH == "$tor_check" ]]; then
-        print -u2 -r -- "[${RED}ERROR${OFF}] Tor connection failed. Did you remember to run 'tor-on'?"
+        print -u2 -r -- "[${RED}ERROR${OFF}] Tor startup check failed. Check that Tor is running, --proxy points to its SOCKS port, and check.torproject.org returned a valid Tor response."
         return 1
     fi
     [[ ${OUTPUT_FORMAT:-text} == text ]] && \
@@ -694,7 +691,7 @@ scan_target() {
 
     # Retry only results for which another exit could plausibly change the
     # outcome. Certificate errors and unknown failures instead remain visible
-    # for manual diagnosis without spending additional circuits.
+    # for manual diagnosis without another request.
     attempt=1
     while true; do
         transient "[$i/$total] $url — Tor attempt $attempt/$MAX_CIRCUITS"

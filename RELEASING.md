@@ -7,11 +7,19 @@ of the release assets. If a tag is intended only as a source checkpoint,
 record that decision before tagging.
 
 The maintainer [adopted supervised Release Witness](https://github.com/josephlhall/check_tor/issues/100)
-for the proposed first covered release, `v1.12.0`. No release is covered yet.
+for source releases starting with `v1.12.0`. Direct readers to the
+[verification guide](VERIFYING.md). The independent installation page
+identifies covered versions and the reader checks current authorization.
 Use the [covered-release procedure](#publish-a-covered-release) for
 [commissioning](https://github.com/josephlhall/check_tor/issues/101). Rehearse
 with disposable keys and synthetic releases. External trials, production setup
 and publication require separate authorization. Leave earlier tags unsigned.
+
+The status statements in the [lab overview](release_lab/README.md) and
+[installed reader notes](release_lab/INSTALLED-READER.md) describe the
+pre-commissioning build. Those files are part of the measured checker.
+Account for documentation changes inside `release_lab/` when comparing
+kit inputs. Never replace an artifact under an existing signed grant.
 
 If commissioning is substantially delayed, ask the maintainer whether to wait
 or separately authorize an [unsigned maintenance release](#publish-an-unsigned-release).
@@ -167,8 +175,8 @@ publication problem and rerun `gh release create` for the same tag.
 
 ### Authorize the candidate
 
-Review the full delta since the last published tag. For the proposed
-`v1.12.0`, include the reader capability and the [ordinary scanner changes](MEASUREMENT-VALIDATION.md#ordinary-scan-integrity-and-comparability).
+Review the full delta since the last published tag. For `v1.12.0`,
+include the reader capability and the [ordinary scanner changes](MEASUREMENT-VALIDATION.md#ordinary-scan-integrity-and-comparability).
 Explain stricter startup admission and exit 1 without a completion summary
 on local processing failure. Check compatibility and scientific comparability
 before confirming SemVer. Record the maintainer's approval of the exact

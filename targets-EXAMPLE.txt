@@ -1,8 +1,9 @@
 # check_tor example target list—copy this, don't edit it in place.
 #
-# These are large, public, well-resourced sites plus deliberate TLS test
-# endpoints. They are safe to scan, and between them they exercise most of
-# the verdicts the script can produce.
+# Keep only sites appropriate for your scan. The last two examples
+# deliberately test certificate failures. By default, the scanner may
+# also contact a site outside Tor to compare results. See the README
+# for routing options before you start.
 #
 # IMPORTANT: keep real target lists OUT of this repository. Operational
 # target lists can reveal sensitive associations—see "Handling target

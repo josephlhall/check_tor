@@ -1812,6 +1812,7 @@ class MeasurementTests(unittest.TestCase):
                 trigger = next(r for r in ends if r["http_status"] == 429)
                 self.assertTrue(trigger["complete"])
                 self.assertEqual(trigger["verdict"], "RATELIMIT")
+                self.assertEqual(trigger["detail"], "HTTP 429 — too many requests")
                 omissions = self.select(rows, "target_omission")
                 self.assertEqual(len(omissions), 2)
                 self.assertTrue(all(r["triggering_attempt_id"] == trigger["attempt_id"] for r in omissions))

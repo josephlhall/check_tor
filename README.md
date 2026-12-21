@@ -17,139 +17,21 @@ not affiliated with or endorsed by [The Tor Project](https://www.torproject.org/
 
 ## Verify a release before running it
 
-**No published release is covered yet.** The project has adopted Release
-Witness for independent verification of source releases. The first covered
-version still requires commissioning. Use the steps below once the independent
-installation page identifies that version. The [release lab](release_lab/README.md)
-uses disposable examples.
+[Verify a release](https://verify.josephhall.org/check_tor/) · [Run your first scan](#run-your-first-scan)
 
-### First installation
-
-1. **Find the current instructions.** Start at the exact installation address
-   you learned independently of GitHub and the project's publishing tools.
-   Use that page for the first covered version, verifier and trust information.
-   If you know only this README, ask through a maintainer channel you already
-   recognize. If the page is down, wait. An old announcement or a mirror
-   cannot establish which verifier is current.
-2. **Check your platform.** Use Git and a regular CPython build from a trusted
-   distribution. The candidate kits expect Git at `/usr/bin/git`. On Apple
-   silicon use native arm64 CPython 3.15. On x86-64 Debian 12 or 13 and
-   Ubuntu use CPython 3.11–3.14 with glibc 2.36 or later. Use the interpreter
-   named by the independent instructions. For example, on macOS run
-
-   ```sh
-   /usr/bin/git --version
-   python3.15 -ISB -c 'import platform, sys; print(platform.machine(), sys.version, repr(sys.abiflags))'
-   ```
-
-   Look for `arm64`, Python `3.15.x` and empty ABI flags (`''`). The Python
-   shipped with developer tools may be too old. If the interpreter is missing
-   or incompatible, obtain a matching build separately before continuing.
-   Leave system Python and SSH in place. The isolated kit includes its own
-   Python dependencies and an OpenSSH helper for `ssh-mldsa44-ed25519`.
-3. **Authenticate the reader before running it.** Get the exact reader file
-   for your platform and Python version from the independent instructions.
-   Save it as `reader.pyz` in a new private directory outside any checkout.
-   The file includes the controller, its Python dependencies and the project's
-   initial trust information. Compare its full SHA-384 digest with the current
-   independent instructions. Compare all 96 hexadecimal characters. A digest from the
-   download site alone is insufficient. If the digest differs, stop without running the file.
-
-   ```sh
-   # macOS
-   shasum -a 384 ./reader.pyz
-   # Linux
-   sha384sum ./reader.pyz
-   ```
-
-4. **Select a release.** The following example is prospective. Replace
-   `v1.2.3` with a covered version and use the matching Python interpreter.
-   Run `first` only if you have never enrolled on this device. Choose a new
-   destination in a directory you control.
-
-   ```sh
-   python3.15 -ISB ./reader.pyz first v1.2.3 ./source
-   ```
-
-   The reader checks policy, withdrawal evidence and the exact verifier kit
-   before activating it. It fetches the requested Git tag without checking
-   out files, verifies both ML-DSA-44 and Ed25519 against the approved signer,
-   and checks the annotated tag and direct commit. Look for a final
-   `VERIFIED` line with the expected project, version and full commit ID and
-   a successful exit. Only then use the clean, detached checkout in `./source`.
-   Neither `Enrolled` nor `TEST ONLY` authorizes running a release.
-
-### Return, refusal, and recovery
-
-After `Enrolled`, including when the subsequent checkout failed, use
-`verify` with a new destination. Check the reader against the current
-independent instructions again before running it.
-
-```sh
-python3.15 -ISB ./reader.pyz verify v1.2.3 ./another-checkout
-```
-
-Keep `~/.release-reader` between runs. It records approvals and withdrawals.
-Never clear it to retry. A successful checkout requires current checks.
-A failed Git fetch can end the command before it checks for withdrawals.
-
-If you see `authenticated kit update required`, check the reader file against
-the current independent instructions, then run
-
-```sh
-python3.15 -ISB ./reader.pyz upgrade
-```
-
-This updates the installed verifier using your existing history. It leaves
-`reader.pyz` alone. A successful `KIT` line gives the active kit revision,
-even if already current. Run `verify` again to obtain a checkout.
-
-- For `discovery timeout` or a failed tag fetch, check the connection and
-  requested tag. Retry with the same history and a fresh destination.
-  After `Enrolled`, use `verify`. If an upgrade download was interrupted,
-  retry `upgrade` with the same history once the source is available.
-- First enrollment must finish within ten minutes and before the earliest
-  signed deadline. For `public enrollment expired` or `public enrollment
-  selection mismatch`, revisit the independent page and authenticate its
-  current reader. Retry `first` only if enrollment definitely never completed.
-  If the mismatch persists or enrollment is uncertain, stop and seek help.
-- For `unsupported kit runtime` or `unsupported kit libc`, check the platform
-  requirements above. Stop on expired approval, missing or contradictory
-  evidence, failed signatures or digests, `pending incident hold`,
-  `retired generation` or `withdrawn version`. An upgrade cannot clear a stop.
-
-If you lost or restored state, suspect compromise or cannot establish whether
-enrollment completed, preserve what remains and contact the independently
-recognized maintainer. Supervised recovery is separate from these commands.
-It requires a current independent checkpoint and verified incident history.
-
-A reader who misses every withdrawal signal can still accept an older
-approval until its earliest applicable deadline. With an accurate clock,
-intact signing authority and no further approvals, that is at most 216
-hours after the last actual approval. A complete undetected rollback of
-local state and the public view can also conceal newer decisions during
-that window. Expiry does not remove software already installed.
-
-### What verification covers
-
-Verification authenticates the selected version under current release
-policy. To establish which release is newest, you need current release
-information from the independent source. A GitHub “Latest” label or a
-successful verification of one version does not establish that. A verified
-Git tag authenticates the checked-out source commit. A downloaded ZIP or
-tarball would need its own authenticated evidence.
-Previously authenticated records can be inspected as historical evidence
-even when current checks fail, but that inspection grants no current
-authorization. Earlier unsigned releases remain outside the scheme.
+Release Witness lets you authenticate the source independently of GitHub
+before running it. It checks both a post-quantum signature (ML-DSA-44) and
+an Ed25519 signature. Confirm the installation page’s address through a
+maintainer channel you already trust outside GitHub. See the
+[verification guide](VERIFYING.md) for coverage, repeat use and recovery.
 
 ## Run your first scan
 
 ### Install and start Tor
 
-For a covered release, open a terminal in the verified checkout. For earlier
-[releases](https://github.com/josephlhall/check_tor/releases), the source
-checkout or extracted archive lacks this independent verification.
-You can run `./check_tor.zsh` from your usual shell.
+Open a terminal in the scanner directory. If you used Release Witness,
+use the new checkout only after the reader reports `VERIFIED` and exits
+successfully. You can run `./check_tor.zsh --help` without starting Tor.
 The scanner needs Zsh and curl on `PATH`, plus the standard utilities `awk`,
 `grep`, `head`, `cut`, `tr`, `wc`, and `mktemp`.
 
@@ -183,23 +65,32 @@ mkdir -p "$HOME/tor-targets"
 cp -i targets-EXAMPLE.txt "$HOME/tor-targets/mylist.txt"
 ```
 
-Edit the copy and put one domain or URL on each line. Blank lines and lines
-starting with `#` are ignored. The scanner trims whitespace and requires at
-least one target. It adds `https://` to bare targets and rewrites an initial
-`http://` to `https://`. Curl can follow redirects from that starting URL.
+Edit the copy to keep only sites you intend to contact. The last two
+examples deliberately exercise certificate errors. Use one domain or URL
+per line. The scanner ignores blank lines and lines starting with `#`.
+It trims whitespace and requires at least one target. It adds `https://`
+to bare targets and rewrites an initial `http://` to `https://`. Curl can
+follow redirects from that starting URL.
 
 ### Run the scan
 
-Pass the path to your target list.
+The scanner first contacts `check.torproject.org` to check the Tor route.
+**By default, the scanner may also contact the site outside Tor.**
+After persistent failures, a [comparison request](#retries-and-comparisons)
+can reveal your usual IP address to the site. Add `--no-clearnet` to skip
+comparisons.
+
+Ordinary scans still honor curl’s proxy environment. In particular,
+`NO_PROXY` can bypass Tor for matching hosts even with `--no-clearnet`.
+If you need explicit Tor routing without comparisons, use
+[detailed mode](DETAILED-OUTPUT.md#routing-and-request-configuration)
+with `--format jsonl-v2 --reproducible --control never`.
+
+This command runs the default scan with comparisons enabled.
 
 ```zsh
 ./check_tor.zsh "$HOME/tor-targets/mylist.txt"
 ```
-
-Before requesting your targets, the scanner checks that its proxy reaches
-Tor by contacting `check.torproject.org`. Some target results then trigger a
-[comparison outside the configured Tor proxy](#retries-and-comparisons).
-Add `--no-clearnet` to skip that comparison.
 
 If you started Tor for this scan, stop it afterward with
 `brew services stop tor` on macOS or `sudo service tor stop` on Debian or Ubuntu.
@@ -259,6 +150,18 @@ evidence. When a response body reaches the inspection limit, the scanner
 reports `WARN` because later content may change how the response is understood.
 
 ## Options and output formats
+
+### Upgrading from v1.11.0
+
+Text and JSONL v1 apply stricter checks to the Tor startup response.
+A local processing failure can now end a scan with exit status `1` after
+some targets have produced results. For JSONL v1, require **both exit `0`
+and a final summary with `complete: true`**. Use `tor_attempts` for retry
+counts. The text of `detail` can change between versions.
+
+The default limits and detailed v2 completion rules are unchanged.
+For [comparisons across versions](MEASUREMENT-VALIDATION.md#ordinary-scan-integrity-and-comparability),
+keep failed starts and missing observations visible.
 
 Run `./check_tor.zsh --help` for the full command reference without starting a
 scan. The following options apply to ordinary scans and detailed measurements.
@@ -373,8 +276,8 @@ specific schedule for Tor and direct comparisons. This mode requires Python
 3.9 or newer and uses only its standard library. This example schedules three
 Tor/direct pairs per target, starting each pair with Tor.
 
-The scheduling options in this example make the direct requests bypass
-proxies set in the environment.
+The direct requests in this example bypass proxies set in the environment
+and can reveal your usual IP address to target sites.
 
 ```zsh
 ./check_tor.zsh --format jsonl-v2 --trials 3 \
@@ -387,9 +290,8 @@ redirect evidence, and a terminal run state. They also retain bounded
 `Onion-Location` and onion `Alt-Svc` evidence from the final response on each
 route. The scanner does not contact an advertised service. You can change
 pair order, let different hostnames overlap, and pace the start of probes.
-Direct requests can reveal your ordinary connection to target sites. Repeated trials can
-share a Tor exit and other conditions, so treat them as repeated observations
-rather than independent samples.
+Repeated trials can share a Tor exit and other conditions. Treat them as
+repeated observations that may be correlated.
 
 The optional `--execution-policy paired-cautious` prioritizes finishing
 started pairs. After a completed HTTP 429 on either route, it stops pending
@@ -533,10 +435,11 @@ when separately approved for a live run.
 
 ## Releases and license
 
-Use the tagged source from [GitHub
-Releases](https://github.com/josephlhall/check_tor/releases). The
-[release guide](RELEASING.md) documents how maintainers choose versions and
-verify releases.
+Browse [release notes](https://github.com/josephlhall/check_tor/releases)
+on GitHub. For covered versions, [verify a Git checkout](VERIFYING.md)
+before running it. This verification does not cover GitHub’s ZIP or
+tarball downloads. The [release guide](RELEASING.md) explains the
+maintainer workflow.
 
 Created by [Joseph Lorenzo Hall](https://josephhall.org/), 2026. The project
 is dedicated to the public domain under [CC0 1.0 Universal](LICENSE).

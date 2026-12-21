@@ -94,12 +94,15 @@ classify() {
         56)    verdict=DROP;  detail="receive failure — connection likely reset mid-request"; return ;;
         52)    verdict=DROP;  detail="server accepted the connection, then went silent"; return ;;
         18)    verdict=DROP;  detail="response truncated mid-transfer"; return ;;
-        28|7)
+        # Keep the shared verdict for compatibility. Only exit 28 reports a
+        # timeout, and the configured limit covers the entire transfer.
+        7)     verdict=TIMEOUT; detail="could not connect"; return ;;
+        28)
             verdict=TIMEOUT
             if (( ${probe_tls:-0} > 0 )); then
-                detail="TLS completed, then stalled for ${probe_timeout}s — possible tarpit"
+                detail="TLS completed, request timed out (${probe_timeout}s limit)"
             else
-                detail="no response in ${probe_timeout}s — silent drop or dead host"
+                detail="request timed out (${probe_timeout}s limit)"
             fi
             return ;;
         47) verdict=WARN; detail="redirect follow limit reached (${MAX_REDIRECTS:-10}); subsequent access unobserved"; return ;;
@@ -128,7 +131,7 @@ classify() {
         202)
             verdict=CHALLENGE detail="HTTP 202 — WAF challenge or async queue" ;;
         429)
-            verdict=RATELIMIT detail="HTTP 429 — this exit's IP is rate-limited"
+            verdict=RATELIMIT detail="HTTP 429 — too many requests"
             [[ -n "$blocker" ]] && detail+=" — $blocker" ;;
         503)
             if [[ -n "$blocker" ]]; then
@@ -147,7 +150,8 @@ classify() {
 # Verdicts that suggest a block, and are worth retrying / cross-checking.
 blocky() { [[ $1 == (FAIL|CHALLENGE|RATELIMIT|DROP|TIMEOUT|SOCKS) ]] }
 
-# Rank a verdict by how badly it impedes a real user.
+# Compare automated responses only. A negative rank makes the comparison
+# inconclusive. Browser access requires a separate observation.
 severity() {
     case $1 in
         PASS)                    sev=0 ;;
