@@ -7,10 +7,14 @@ The scanner has no dependency on this code.
 
 The [reader command](INSTALLED-READER.md) uses synthetic sources in tests.
 Only the separately built public reader uses live HTTPS and Git for user
-verification. Supervised Release Witness is adopted but uncommissioned.
+verification. See the [reader guide](../VERIFYING.md) for covered releases.
 For release qualification follow the
 [integrated procedure](INTEGRATED.md#reproduce), including the separate
 adapter and operator tests. It requires independently measured kit inputs.
+
+The [source and history comparison](SOURCE-COMMITMENTS.md) evaluates
+Git Bolt and a SHA-256 snapshot against the v1.12.0 merge. Neither is
+required to verify a release.
 
 ## Candidate 02
 
