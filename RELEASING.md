@@ -6,14 +6,9 @@ receive the repository source, so leave generated packages and archives out
 of the release assets. If a tag is intended only as a source checkpoint,
 record that decision before tagging.
 
-The maintainer [adopted supervised Release Witness](https://github.com/josephlhall/check_tor/issues/100)
-for source releases starting with `v1.12.0`. Direct readers to the
-[verification guide](VERIFYING.md). The independent installation page
-identifies covered versions and the reader checks current authorization.
-Use the [covered-release procedure](#publish-a-covered-release) for
-[commissioning](https://github.com/josephlhall/check_tor/issues/101). Rehearse
-with disposable keys and synthetic releases. External trials, production setup
-and publication require separate authorization. Leave earlier tags unsigned.
+Starting with `v1.12.0`, the [release plan](https://github.com/josephlhall/check_tor/issues/100) calls for **Release Witness**, a software signing system that requires both conventional and post-quantum signatures. The maintainer approves each release, and an observer on another network checks the published approval before the GitHub Release goes live.
+
+Direct users to the [verification guide](VERIFYING.md). The installation page at [verify.josephhall.org](https://verify.josephhall.org/check_tor/) lists the versions users can verify. The reader checks whether the maintainer’s approval is still valid when someone requests a checkout. Use the [covered-release procedure](#publish-a-covered-release) for [commissioning](https://github.com/josephlhall/check_tor/issues/101). Rehearse with disposable keys and synthetic releases. External trials, production setup and publication require separate authorization. Leave earlier tags unsigned.
 
 The status statements in the [lab overview](release_lab/README.md) and
 [installed reader notes](release_lab/INSTALLED-READER.md) describe the
@@ -288,16 +283,9 @@ Tuesday, with a longer outage if metadata expires earlier or recovery is
 delayed. Accept the outage when the checks needed for renewal cannot be
 completed safely.
 
-For a Healthchecks email or Signal message, look up the check name in the
-[Release Witness alert guide](ALERTS.md). It covers G1 Observation, G1 Renewal,
-G1 Withdrawal and G1 Pending, including what an UP message confirms.
+When Healthchecks sends an email or Signal message, use the [alert guide](ALERTS.md) to distinguish a reported failure from a missing report. It covers G1 Observation, G1 Renewal, G1 Withdrawal and G1 Pending. A missed renewal and an expired approval can trigger the same alert, so check the actual deadline even if the check comes back up.
 
-Monitor missed renewal, silence, impending expiry, expiry, unresolved
-publication and withdrawal separately. Check operator receipt as well as
-notification acceptance. Shared notification infrastructure can hide both
-channels. A missing observation or delivery gap requires investigation and
-cannot extend permission. Exercise the missed renewal and first real
-scheduled renewal before treating the schedule as reliable.
+Track missed renewals, approaching and past deadlines, interruptions in reporting, unfinished publications and withdrawals separately. Confirm that the maintainer received the alerts on both channels. Healthchecks can accept a report without delivering either message. Investigate any gap in observation or delivery. No gap extends an approval. Exercise a missed renewal and complete the first real scheduled renewal before relying on the schedule.
 
 ### Resume, withdraw and recover
 
