@@ -17,23 +17,17 @@ not affiliated with or endorsed by [The Tor Project](https://www.torproject.org/
 
 ## Verify a release before running it
 
-[Verify a release](https://verify.josephhall.org/check_tor/) · [Run your first scan](#run-your-first-scan)
+[How to verify a release](VERIFYING.md) · [Run your first scan](#run-your-first-scan)
 
-Release Witness lets you authenticate the source independently of GitHub
-before running it. It checks both a post-quantum signature (ML-DSA-44) and
-an Ed25519 signature. Confirm the installation page’s address through a
-maintainer channel you already trust outside GitHub. See the
-[verification guide](VERIFYING.md) for coverage, repeat use and recovery.
+**Release Witness** is a software signing system that pairs a conventional signature (Ed25519) with a post-quantum one (ML-DSA-44). It checks both signatures and lets you confirm, independently of GitHub, that the maintainer still approves the exact source you’re about to run.
+
+You’ll find the verification tool and instructions at [verify.josephhall.org](https://verify.josephhall.org/check_tor/). The [verification guide](VERIFYING.md#before-you-download-anything) explains how to confirm that address outside GitHub before you trust the download.
 
 ## Run your first scan
 
 ### Install and start Tor
 
-Open a terminal in the scanner directory. If you used Release Witness,
-use the new checkout only after the reader reports `VERIFIED` and exits
-successfully. You can run `./check_tor.zsh --help` without starting Tor.
-The scanner needs Zsh and curl on `PATH`, plus the standard utilities `awk`,
-`grep`, `head`, `cut`, `tr`, `wc`, and `mktemp`.
+If you used Release Witness, wait for the verification tool to print `VERIFIED` and exit successfully. Open a terminal in the scanner directory. You can run `./check_tor.zsh --help` without starting Tor. The scanner needs Zsh and curl on `PATH`, plus the standard utilities `awk`, `grep`, `head`, `cut`, `tr`, `wc`, and `mktemp`.
 
 Install and start Tor on **macOS with Homebrew**.
 
@@ -435,12 +429,9 @@ when separately approved for a live run.
 
 ## Releases and license
 
-Browse [release notes](https://github.com/josephlhall/check_tor/releases)
-on GitHub. For covered versions, [verify a Git checkout](VERIFYING.md)
-before running it. This verification does not cover GitHub’s ZIP or
-tarball downloads. The [release guide](RELEASING.md) explains the
-maintainer workflow. For email or Signal messages such as “G1 Renewal is
-DOWN”, see the [Release Witness alert guide](ALERTS.md).
+Browse [release notes](https://github.com/josephlhall/check_tor/releases) on GitHub. For covered versions, [verify a Git checkout](VERIFYING.md) before running it. This verification does not cover GitHub’s ZIP or tarball downloads.
+
+Maintainers can follow the [release guide](RELEASING.md) to publish a release or renew its approval. If you get an email or Signal message such as “G1 Renewal is DOWN,” the [alert guide](ALERTS.md) explains what to check first.
 
 Created by [Joseph Lorenzo Hall](https://josephhall.org/), 2026. The project
 is dedicated to the public domain under [CC0 1.0 Universal](LICENSE).
