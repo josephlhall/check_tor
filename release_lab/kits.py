@@ -57,9 +57,26 @@ class VerifiedKit:
     files: Mapping[str, bytes]
 
 
-def _component_names(platform):
+HISTORY_COMPONENTS = {"dep-bolt", "dep-coverage"}
+
+
+def coverage_pins(files):
+    """The kit issuer approves the same immutable boundary as the introduction."""
+    if "dep-coverage" not in files:
+        return None
+    pins = records.decode(files["dep-coverage"])
+    c.fields(pins, "kind legacy")
+    c.require(pins["kind"] == "coverage-v1" and type(pins["legacy"]) is list
+              and len(pins["legacy"]) <= 128, "invalid kit coverage")
+    c.strings(pins["legacy"], "kit coverage")
+    for pin in pins["legacy"]:
+        c.matches(pin, records.SHA384, "kit legacy pin")
+    return tuple(pins["legacy"])
+
+
+def _component_names(platform, *, history=False):
     c.require(type(platform) is str and platform in ABIS, "unsupported kit platform")
-    return {"checker", "ssh", "instructions.txt"} | {
+    return (HISTORY_COMPONENTS if history else set()) | {"checker", "ssh", "instructions.txt"} | {
         f"dep-{name}" for name in DISTRIBUTIONS
     } | {f"dep-cffi-{abi}" for abi in ABIS[platform]}
 
@@ -132,12 +149,14 @@ def _zip_files(raw, component):
 
 
 def _inspect_layout(files, platform):
-    names = _component_names(platform)
+    names = _component_names(platform, history=coverage_pins(files) is not None)
     c.require(set(files) == names | enrollment.REQUIRED | {enrollment.MANIFEST, "dep-provenance"},
               "missing or unexpected executable kit component")
     source = _zip_files(files["checker"], "checker")
     c.require("release_lab/__init__.py" in source, "missing checker package")
-    for name in names - enrollment.REQUIRED:
+    if "dep-bolt" in names:
+        c.require("release_lab/bolt.py" in source, "missing Bolt checker")
+    for name in names - enrollment.REQUIRED - HISTORY_COMPONENTS:
         _zip_files(files[name], name)
     provenance = c.decode(files["dep-provenance"])
     c.fields(provenance, "inputs platform")
@@ -156,7 +175,8 @@ def assemble(plan, profile, anchor):
     c.fields(plan, "platform revision inputs")
     platform, revision, inputs = plan["platform"], plan["revision"], plan["inputs"]
     c.integer(revision)
-    c.require(type(inputs) is dict and set(inputs) == _component_names(platform),
+    c.require(type(inputs) is dict and set(inputs) == _component_names(
+        platform, history="dep-coverage" in inputs),
               "missing or unexpected measured input")
     payload = {name: _measured(item) for name, item in sorted(inputs.items())}
     payload["dep-provenance"] = c.encode(dict(platform=platform, inputs={
@@ -189,7 +209,7 @@ def verify_archive(raw, profile_raw, anchor, grant_raw, introduction):
     return VerifiedKit(introduction.platform, revision, MappingProxyType(files))
 
 
-def from_members(profile, platform, files, grant, anchor):
+def from_members(profile, platform, files, grant, anchor, *, coverage=None):
     """Reauthenticate flat members retained by Reader against the signed asset.
 
     Executable kits are emitted by assemble in the canonical padded format.
@@ -208,6 +228,8 @@ def from_members(profile, platform, files, grant, anchor):
                               asset["sha384"], body["minimum"])
     checked = verify_archive(raw, profile_raw, anchor, c.encode(grant), introduced)
     c.require(checked.files == files, "retained kit files mismatch")
+    if coverage is not None:
+        c.require(coverage_pins(files) == coverage, "installed coverage mismatch")
     return checked
 
 
@@ -232,6 +254,8 @@ def _installed_files(verified):
     c.require(abi in ABIS[platform], "unsupported kit runtime")
     parts = verified.files
     result = {name: parts[name] for name in ("ssh", "instructions.txt", "dep-provenance")}
+    if "dep-bolt" in parts:
+        result.update({"git-bolt": parts["dep-bolt"], "coverage.json": parts["dep-coverage"]})
     folded = {name.casefold() for name in result}
     for component in ("checker", *(f"dep-{name}" for name in sorted(DISTRIBUTIONS)),
                       f"dep-cffi-{abi}"):
@@ -253,7 +277,7 @@ def _directories(files):
 
 
 def _mode(name):
-    return 0o700 if name == "ssh" else 0o600
+    return 0o700 if name in {"ssh", "git-bolt"} else 0o600
 
 
 def install(verified, destination):
@@ -328,6 +352,8 @@ def run_installed(verified, destination, module, args=(), *, timeout=120, data=N
     with tempfile.TemporaryDirectory(prefix="release-lab-kit-") as home:
         env = dict(HOME=home, TMPDIR=home, LC_ALL="C", PATH="/usr/bin:/bin",
                    LAB_SSH_KEYGEN=str(root / "ssh"))
+        if "git-bolt" in files:
+            env["LAB_GIT_BOLT"] = str(root / "git-bolt")
         return subprocess.run([sys.executable, "-ISB", "-c", _CHILD, str(root), module,
                                *map(str, args)], env=env, cwd=home, input=data, timeout=timeout,
                               capture_output=True, check=False)

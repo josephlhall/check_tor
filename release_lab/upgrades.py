@@ -25,6 +25,7 @@ class Source:
     package: object = None
     git_origin: str | None = None
     validate_package: object = None
+    companion: object = None
 
     def metadata(self):
         return self.objects() if callable(self.objects) else self.objects
@@ -361,7 +362,7 @@ class Reader:
                 self._time(state, clock)
 
     def verify(self, profile, anchor, source, clock, version, *,
-               repo=None, destination=None, ssh=None, trusted=True, suspect_kit=False):
+               repo=None, destination=None, ssh=None, bolt_tool=None, trusted=True, suspect_kit=False):
         """Verify the selected release from fresh evidence and optionally expose a checkout."""
         with self._locked():
             state, now = self._open(profile, anchor, source, clock, trusted, suspect_kit)
@@ -379,11 +380,29 @@ class Reader:
                 require(version not in policy["denied"], "withdrawn version")
                 release = next((row for row in policy["releases"] if row["version"] == version), None)
                 require(release is not None, "unapproved version")
-                if any(value is not None for value in (repo, destination, ssh)):
+                ref = None
+                if policy["kind"] == "policy-v3":
+                    index = policy["releases"].index(release) - len(self.coverage)
+                    if index >= 0:
+                        ref = policy["commitments"][index]
+                if ref is not None or any(value is not None for value in (repo, destination, ssh)):
                     require(all(value is not None for value in (repo, destination, ssh))
                             and source.git_origin == profile["git_origin"], "source Git origin")
-                    incidents.checkout(repo, destination, self.project, release, ssh, final)
-                    return release
+                    check = None
+                    if ref is not None:
+                        from . import bolt
+
+                        require(callable(source.companion) and bolt_tool is not None,
+                                "required history verifier unavailable")
+                        raw = r.read_companion(source.companion, ref)
+                        digest = bolt.verify(profile, release, raw, ssh)
+
+                        def check(work, commit):
+                            bolt.check(work, commit, digest, bolt_tool)
+
+                    incidents.checkout(repo, destination, self.project, release, ssh, final,
+                                       bolt_check=check)
+                    return release if ref is None else dict(release, history=True)
                 with final():
                     return release
             except (OSError, ValueError):
