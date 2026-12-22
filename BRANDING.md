@@ -11,6 +11,8 @@ conditions on reuse of the artwork.
 
 All artwork lives in `assets/branding/`.
 
+Want stickers? [Here’s how to get them by mail](README.md#stickers).
+
 | Asset | Suggested use |
 | --- | --- |
 | `check-tor.svg` | Navy icon with a transparent background; the editable master. |

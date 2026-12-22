@@ -437,3 +437,8 @@ Created by [Joseph Lorenzo Hall](https://josephhall.org/), 2026. The project
 is dedicated to the public domain under [CC0 1.0 Universal](LICENSE).
 
 See the [branding guide](BRANDING.md) for artwork and suggested visual style.
+
+## Stickers
+
+I’ve got stickers! [Email me](mailto:joehall@gmail.com) a postal address I can
+send a letter to for cheap, and I’ll send you two dark stickers and two light ones.
