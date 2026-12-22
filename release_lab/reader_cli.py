@@ -68,7 +68,12 @@ def build(output, verified, trust, introduction, *, rehearsal=False):
     layout = kits._installed_files(verified)
     c.require(layout["python/release_lab/reader_cli.py"] == Path(__file__).read_bytes(),
               "controller differs from reviewed checker")
-    config = dict(trust=asdict(trust), introduction=asdict(introduction), rehearsal=rehearsal)
+    pins = asdict(trust)
+    if trust.coverage is not None:
+        # Pin the revision of the actual introduced archive even if its grant
+        # happens to allow earlier kits for previously enrolled readers.
+        pins["introduction"] = dict(asdict(introduction), minimum_kit=verified.revision)
+    config = dict(trust=pins, introduction=asdict(introduction), rehearsal=rehearsal)
     with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(layout.items()):
             if name not in {"ssh", "git-bolt"}:  # Only run helpers from the selected kit.

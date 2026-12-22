@@ -139,6 +139,22 @@ class Continuity:
     def advance_time(self, scope, now):
         self._access(scope, time=now)
 
+    def archive_creation(self, revision, raw, *, reserve=False):
+        # Record permission in the independent witness only after the private
+        # manifest exists. Consume before creating bytes. A crash in between
+        # requires supervision, as does an archive disappearing after use.
+        with _serialized(self.path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS archive_creation "
+                       "(revision INTEGER PRIMARY KEY, policy TEXT, attempted INTEGER)")
+            if reserve:
+                db.execute("INSERT INTO archive_creation VALUES (?, ?, 0)",
+                           (revision, records.H(raw)))
+            else:
+                row = db.execute("UPDATE archive_creation SET attempted=1 WHERE revision=? "
+                                 "AND policy=? AND attempted=0", (revision, records.H(raw)))
+                if row.rowcount != 1:
+                    raise Indeterminate("missing independent archive; supervised recovery required")
+
     def mark_restored(self, profile):
         """Latch known loss, restoration or suspicion before any routine retry."""
         self._access(records.scope(profile), stop=1)
@@ -323,7 +339,8 @@ class Publisher:
                 preview = self._release_preview(SimpleNamespace(**checked), c.decode(raw),
                                                 summary["deadline"], ci,
                                                 digest=checked.get("bolt_digest"),
-                                                signer=checked.get("signer"))
+                                                signer=checked.get("signer"),
+                                                hosting=checked.get("hosting"))
                 if "confirmed_at" in summary:
                     preview["confirmed_at"] = summary["confirmed_at"]
                 summary = preview
@@ -353,6 +370,8 @@ class Publisher:
                 self._check_continuity(db)
                 body = self._manifest(db, revision, raw, self._claim(review))
                 self._private(self.history.append, revision, "batch", body)
+                if self.numbered.preserve is not None:
+                    self.numbered.continuity.archive_creation(revision, raw, reserve=True)
 
     @staticmethod
     def _fingerprint(db):
@@ -610,7 +629,7 @@ class Publisher:
                                                "version", "commit", "kit", "locations")}
         if "bolt_digest" in preview:
             intent.update(bolt_digest=preview["bolt_digest"], signer=preview["signer"],
-                          ci=preview["ci"])
+                          ci=preview["ci"], hosting=preview["hosting"])
         saved = self._release_intent(db)
         if saved is not None and saved.get("companion_started"):
             raise Indeterminate("unresolved companion signing; supervised recovery required")
@@ -691,7 +710,7 @@ class Publisher:
             c.require(summary["changes"], "no material change")
             return policy, summary
 
-    def _release_preview(self, review, policy, deadline, ci=None, *, digest=None, signer=None):
+    def _release_preview(self, review, policy, deadline, ci=None, *, digest=None, signer=None, hosting=None):
         # The signed tag object is generated locally after review. Its commit
         # and version are reviewed here, and the adapter verifies the full entry.
         preview = dict(scope=self.scope.copy(), operation="release",
@@ -702,7 +721,8 @@ class Publisher:
             preview["ci"] = dict(project=ci.project, commit=ci.commit,
                                  successful_jobs=sorted(ci.successful_jobs))
         if digest is not None:
-            preview.update(bolt_digest=digest, signer=signer)
+            c.matches(hosting, records.SHA384, "reviewed hosting identity")
+            preview.update(bolt_digest=digest, signer=signer, hosting=hosting)
         return preview
 
     def preview_release(self, review, planned_role_deadline, *, ci=None, kit=None, locations=None,
@@ -726,7 +746,8 @@ class Publisher:
                 signer = git.signer
                 digest = bolt.validate_digest(git.bolt_expectation())
             preview = self._release_preview(review, proposed, deadline, ci,
-                                            digest=digest, signer=signer)
+                                            digest=digest, signer=signer,
+                                            hosting=git.hosting_pin if digest else None)
             self._check_release_intent(db, preview)
             return records.decode(c.encode(preview), 512000)
 
@@ -904,7 +925,8 @@ class Publisher:
                             raise PublicationError("covered release requires exact CI and an authorized signer")
                         digest, signer = bolt.validate_digest(preview.get("bolt_digest")), git.signer
                     expected = self._release_preview(review, policy, expected_deadline, displayed_ci,
-                                                     digest=digest, signer=signer)
+                                                     digest=digest, signer=signer,
+                                                     hosting=git.hosting_pin if digest else None)
                     if c.encode(expected) != c.encode(preview):
                         raise PublicationError("release differs from preview; obtain a fresh review")
                     intent = self._check_release_intent(db, expected)
@@ -997,7 +1019,7 @@ class Publisher:
                                                  ci_displayed="ci" in expected)
                 if "bolt_digest" in expected:
                     summary["release_review"].update(bolt_digest=expected["bolt_digest"],
-                                                      signer=expected["signer"])
+                                                      signer=expected["signer"], hosting=expected["hosting"])
             self._save(db, policy, raw, contents | companions, deadline, _PENDING, entry, summary)
         self._record_batch(revision, raw, expected)
 
@@ -1196,6 +1218,9 @@ class Publisher:
                     raise PublicationError("release reconciliation requires its Git adapter")
                 entry = records.decode(entry_bytes)
                 verification = {}
+                if refs and summary["operation"] == "release":
+                    c.require(git.hosting_pin == summary["release_review"]["hosting"],
+                              "hosting differs from approved release")
                 if refs:
                     raw_companion = batch[records.companion_name(policy["commitments"][-1])]
                     digest = git.verify_companion(self.profile, entry, raw_companion)

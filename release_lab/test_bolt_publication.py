@@ -16,6 +16,8 @@ COMPANION = b"disposable companion fixture"
 
 
 class CoveredGit(Git):
+    hosting_pin = records.H(b"synthetic hosting intent")
+
     def __init__(self, signer):
         super().__init__()
         self.signer = signer
@@ -145,6 +147,16 @@ class BoltPublicationTests(unittest.TestCase):
         self.assertEqual(renewed["commitments"], settled["commitments"])
         self.assertEqual(self.git.calls, calls)
         self.assertEqual(len(self.s.store.sends) - sends, 4)
+
+    def test_changed_hosting_after_review(self):
+        pub = self.open()
+        self.activate(pub)
+        review, ci, preview = self.release_preview(pub)
+        self.git.hosting_pin = records.H(b"different run or release notes")
+        with self.assertRaisesRegex(p.PublicationError, "differs from preview"):
+            pub.release(p.Approval.confirm(review, preview), ci, self.git, R2 + 1)
+        self.assertIsNone(pub.reservation())
+        self.assertNotIn(("sign", review.commit), self.git.calls)
 
     def test_uncertain_companion_signing_leaves_supervised_claim(self):
         pub = self.open()

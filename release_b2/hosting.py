@@ -110,6 +110,10 @@ class GitHubRelease:
                         self.notes.encode("utf-8")).hexdigest())
 
     @property
+    def hosting_pin(self):
+        return sha384(contract.encode(self._intent)).hexdigest()
+
+    @property
     def _lock(self):
         return self.state.with_name(self.state.name + ".lock")
 

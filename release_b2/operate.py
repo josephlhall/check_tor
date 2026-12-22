@@ -96,7 +96,9 @@ def _preserve(witness, revision, raw, batch, summary, git, entry):
     release = None if entry is None else git.archive(c.decode(entry))
     body = c.encode(dict(release=release, policy=raw.hex(), summary=summary.hex(),
                          objects={name: value.hex() for name, value in batch.items()}))
+    c.require(not path.is_symlink(), "linked reservation archive")
     if not path.exists():
+        p.Continuity(witness).archive_creation(revision, raw)
         journal.replace(path, body)
     c.require(not path.is_symlink() and path.read_bytes() == body, "reservation archive mismatch")
 

@@ -208,6 +208,19 @@ class Operations(OperatorFixture):
         self.assertFalse(self.pending())
         self.assertEqual((self.keys.call_count, self.prompt.call_count), (1, 1))
 
+    def test_missing_archive_after_visibility_needs_supervision(self):
+        with patch.object(channel, "_exchange", return_value=b"{}"):
+            with self.assertRaisesRegex(p.Indeterminate, "observation"):
+                self.initial_release()
+        self.assertTrue((self.g.public / numbered.slot(1)).exists())
+        archive = self.root / "continuity.reservation-1.json"
+        archive.unlink()
+        ctl = self.controller()
+        with self.assertRaisesRegex(p.Indeterminate, "missing independent archive"):
+            self.resume_initial(ctl, ctl.pub.reservation())
+        self.assertFalse(archive.exists())
+        self.assertTrue(self.release["draft"])
+
     def test_interrupted_release_and_independent_timer(self):
         g = self.g
         with patch.object(channel, "_exchange", return_value=b"{}"):

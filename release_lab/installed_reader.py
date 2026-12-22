@@ -42,12 +42,15 @@ class Trust:
     resolvers: tuple[str, str] = local_peer.RESOLVERS
     coverage: tuple[str, ...] | None = None
     activation: int = 1
+    introduction: "PublicIntroduction | None" = None
 
     @classmethod
     def unpack(cls, fields):
         values = dict(fields, resolvers=tuple(fields["resolvers"]))
         if values.get("coverage") is not None:
             values["coverage"] = tuple(values["coverage"])
+        if values.get("introduction") is not None:
+            values["introduction"] = PublicIntroduction(**values["introduction"])
         return cls(**values)
 
 
@@ -59,6 +62,9 @@ class Authority:
 
     def checked(self):
         c.integer(self.trust.activation)
+        if self.trust.introduction:
+            c.integer(self.trust.introduction.minimum_kit)
+            c.integer(self.trust.introduction.minimum_revision)
         c.require(r.H(self.profile_raw) == self.trust.profile_sha384, "independent profile pin")
         profile = r.profile(self.profile_raw, c.digest(self.profile_raw), self.trust.project, self.anchor)
         for field in ("git_origin", "metadata_origin", "stop_origin", "kit_origin"):
@@ -115,6 +121,20 @@ class PublicIntroduction:
     url: str
     checker_sha384: str
 
+    def check_upgrade(self, profile, policy, platform):
+        # A later offline grant may supersede this exact kit. At the
+        # introduced revision require the same archive and file-ID pins.
+        grant = policy["kit"]["body"]
+        c.require(grant["revision"] >= self.minimum_kit, "below independent kit floor")
+        if grant["revision"] == self.minimum_kit:
+            for location, asset in zip(policy["locations"], grant["assets"]):
+                if location["platform"] == platform:
+                    url = native.kit_url(profile["kit_origin"], location["file_id"])
+                    c.require((asset["sha384"], url) == (self.archive_sha384, self.url),
+                              "independent upgrade pins")
+                    return
+            raise ValueError("missing introduced platform")
+
     def select(self, current):
         c.integer(self.minimum_revision)
         c.require(current.policy["revision"] >= self.minimum_revision, "below introduction floor")
@@ -134,6 +154,9 @@ class _Channels:
         public = transport.https if folder is None else local_peer.transport(folder, self.profile)
         self.native = native.AnonymousReader(self.profile, public)
         self.coverage = authority.trust.coverage
+        self.introduction = authority.trust.introduction
+        if self.introduction:
+            floor = max(floor, self.introduction.minimum_revision)
         self.objects = numbered.Numbered(self.profile, self.native.get,
                                          max(floor, authority.trust.activation),
                                          require_history=self.coverage is not None)
@@ -146,7 +169,8 @@ class _Channels:
                                                     coverage=self.coverage))
         return upgrades.Source(self.profile["metadata_origin"], self.objects,
                                self.incidents.read_incidents, self.native.download,
-                               self.profile["git_origin"], executable, self.native.get)
+                               self.profile["git_origin"], executable, self.native.get,
+                               self.introduction)
 
 
 def _clock(now, started):
@@ -213,6 +237,9 @@ class InstalledReader:
 
     def _run(self, verified, method, now, started, **parameters):
         trust = {**asdict(self.authority.trust), "resolvers": list(self.authority.trust.resolvers)}
+        if trust["coverage"] is None:
+            # Preserve the original child protocol for genuine v2 installations.
+            del trust["coverage"], trust["activation"], trust["introduction"]
         request = c.encode(dict(method=method, now=now, started=started,
                                 home=str(self.home),
                                 public_folder=None if self.public_folder is None else str(self.public_folder),
@@ -311,6 +338,12 @@ class InstalledReader:
             verified = self._selected(_clock(now, started))
             c.require(kits.coverage_pins(verified.files) == self.reader.coverage,
                       "authenticated kit update required")
+            intro = self.authority.trust.introduction
+            if intro:
+                c.require(verified.revision >= intro.minimum_kit, "authenticated kit update required")
+                if verified.revision == intro.minimum_kit:
+                    c.require(r.H(verified.files["checker"]) == intro.checker_sha384,
+                              "independent checker pin mismatch")
             return self._run(verified, "checkout", now, started,
                              version=version, repo=str(Path(repo).absolute()),
                              destination=str(Path(destination).absolute()))

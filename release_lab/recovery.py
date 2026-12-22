@@ -75,6 +75,11 @@ def verify_link(current, step, now, initial=None, *, coverage=None):
     c.require(initial["revision"] == 1
               and archive["approved"] <= initial["approved"] <= now, "replacement approval")
     c.continuity(archive, initial)
+    if archive.get("commitments"):
+        covered = archive["releases"][-len(archive["commitments"]):]
+        if any(row["version"] not in initial["denied"] for row in covered):
+            c.require(current["git_origin"] == replacement["git_origin"],
+                      "retained companion requires the original Git origin")
     return checkpoint, replacement, initial
 
 

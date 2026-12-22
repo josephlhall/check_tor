@@ -26,6 +26,7 @@ class Source:
     git_origin: str | None = None
     validate_package: object = None
     companion: object = None
+    introduction: object = None
 
     def metadata(self):
         return self.objects() if callable(self.objects) else self.objects
@@ -417,6 +418,11 @@ class Reader:
             state, now = self._open(profile, anchor, source, clock, trusted, suspect_kit)
             current = self._installed(profile, state)
             policy, deadline = self._fresh(profile, anchor, source, state, now)
+            if source.introduction:
+                try:
+                    source.introduction.check_upgrade(profile, policy, platform)
+                finally:
+                    self._incident(profile, source)
             require(platform == state["installed"]["platform"], "upgrade platform changed")
             offered = r.kit(profile, policy["kit"])
             require(offered["revision"] >= current, "kit downgrade")
