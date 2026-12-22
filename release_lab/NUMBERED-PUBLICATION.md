@@ -9,6 +9,14 @@ uploads dependencies before the numbered timestamp. It requires exact bytes
 from anonymous readback and a fresh challenge receipt from the independent
 observer before it promotes or confirms a release.
 
+For [history releases](BOLT.md), preview also pins the exact hosting
+intent, authorized signer and pre-tag Bolt digest. Preserve the signed
+companion in the reservation and its digest in the private manifest. Its
+content-derived name is a dependency of the timestamp. Require a new
+independent receipt for one companion on release, or all companions on
+replacement. Ordinary renewal reuses the references without requesting
+another history signature or invoking Bolt.
+
 ## Guided renewal
 
 Call `renewal.run` with the numbered publisher, a planned signed-role deadline,

@@ -60,6 +60,63 @@ as separate inputs. Keep grant creation and signer custody outside this
 builder. `release_lab.test_kits.fixture_package` is a synthetic test helper
 that uses a disposable fixture authority.
 
+## Additional inputs for history verification
+
+The base plan above is also the legacy layout. For a history-capable kit
+add **both** `dep-coverage` and `dep-bolt` to the measured inputs. The first
+is the canonical [frozen legacy list](BOLT.md#what-makes-a-companion-mandatory).
+The second is the bare executable for this platform. Include the reviewed
+`release_lab/bolt.py` in the checker. Include the Git Bolt and both dependency
+license notices in `instructions.txt`. Retain full SHA-384 measurements,
+provenance and license fields for both inputs. Never substitute an executable
+from the user's PATH, Git installation, checkout or release host.
+
+The offline kit authority signs the same grant and manifest measurements.
+The installed process receives the remeasured tools by absolute path under a
+private home. The controller archive excludes both executables. The operator
+separately pins the local executable in `Site.bolt_sha384` and passes its
+absolute path as `bolt_tool`. A kit revision number alone indicates no
+particular capabilities.
+
+### Build and independently qualify Git Bolt
+
+The disposable trial used [Git Bolt 5.1.0 source](https://github.com/servil-software-factory/git-bolt/tree/009f5d00581a726748447e27a5edd40b3703c170)
+and the [crates.io index](https://index.crates.io/gi/t-/git-bolt).
+Retain the following identifiers with reviewed inputs.
+
+- Git commit `009f5d00581a726748447e27a5edd40b3703c170`.
+- Registry version `5.1.0+b3-axsb5fpysv9bvxnpdp6c336bgcdjeh4gxhrv2vwksy1hggnf1n0g`.
+- Crate SHA-256 `4e4faf2a524e7c4523040e08cb2dfbac178d73e37643e97692f74e733292edcc`.
+
+Verify the full source revision, registry checksum and packaged VCS revision
+through independently authenticated channels. Compare the source tree,
+original Cargo manifest and lockfile. Review build scripts, toolchain,
+dependencies and licensing. Verify the locked registry archives for
+`blake3-servil-core` and `blake3-servil-version` against their SHA-256 pins
+and vendor them in isolation. Use a separately authenticated Rust toolchain.
+Two matching builds cannot establish that shared inputs are trustworthy.
+
+Build each source independently in an empty target directory with
+`cargo build --frozen --release`, offline, using the same compiler and
+path remapping. The trial used Rust 1.98.0, native Apple silicon with
+`CARGO_PROFILE_RELEASE_STRIP=none`, and a Debian 12 x86-64 build environment
+under emulation with the upstream release profile. Compare the binaries
+byte for byte on each platform. Check runtime linkage and exercise upstream
+vectors with `cargo nextest run --frozen --release --test conformance`.
+The trial used Nextest 0.9.152 and passed all nine tests on both platforms.
+The toolchain and test runner are build inputs only.
+
+| Trial executable | SHA-384 of both builds |
+| --- | --- |
+| macOS arm64 | `8d1ad27f26a7b40c77ffac85044d74e5818a36c8dc35a0891d400a4a6c8a396570effed9473ce252402e30ce9532fbce` |
+| Linux x86-64 | `b7d489e17c3280c470fd6ad7ce542068ab36772fe479cd56516193d2d3db3d13d01bd5e75bf0de474c7a76f9e4235ec2` |
+
+These identify disposable trials. Establish new independent pins for any
+distribution. Run the [full qualification](INTEGRATED.md) with the measured
+tools, including native Debian 12 x86-64. Recheck all of this before accepting
+a new build, version or profile. Preserve old profile verification and old
+evidence through any future change.
+
 ## Authenticate the first executable
 
 Use a recognized independent peer for first use. Obtain the current project,

@@ -94,6 +94,22 @@ incident evidence before continuing. The latest recorded decision can be
 expired. Use `ctl.pub.active(int(time.time()))` with Python's `time` module
 to check its local lifetime. This alone does not establish permission.
 
+## Activate history verification
+
+Only after separate authorization, follow the [cutover checklist](../release_lab/BOLT.md#activate-once-separately-from-a-release).
+Give `Site` the independently verified `coverage` tuple and `bolt_sha384`
+for the operator's [qualified executable](../release_lab/KITS.md#build-and-independently-qualify-git-bolt).
+Configure the observer with the same coverage array. Keep the issuer's
+measured Bolt and coverage inputs in every new kit. Verify the new grant
+and installations, switch the staged observer and set `installed_grant`
+to the new signed envelope's SHA-384. With no pending work, review
+`ctl.change(activate=True, kit=signed_kit, locations=locations)`. The
+result must be v3 with identical releases and denials, an empty commitment
+list and a mandatory new kit. Check the receipt and both reader paths
+before the first covered history release. Use the existing material change
+resume procedure if interrupted. Keep the frozen coverage configuration
+through restarts, renewals, denials and generation changes.
+
 ## Publish a reviewed source release
 
 Verify the exact candidate suite and release notes separately. Prepare a
@@ -116,7 +132,14 @@ summary = ctl.pub.summary()
 
 Use the exact authorized public signer string, integer run ID and attempt,
 signed kit envelope as a dictionary and ordered platform/file-ID locations.
-For later releases with the same kit omit both kit arguments. Review the
+For later releases with the same kit omit both kit arguments.
+After activation add `hosting["bolt_tool"] = approved_bolt_path` before
+calling `ctl.release` or resuming a release. Check the displayed Bolt
+commit digest against an independent calculation over the reviewed commit.
+The hosting digest binds the repository ID, run, attempt, release details
+and notes. The attended session can prompt again to unlock the same key
+for the separate companion. Preserve the exact signed result. An uncertain
+companion signing attempt requires supervision. Review the
 displayed scope, predecessor digest, commit, version, signer, job results,
 notes, grant digest, locations and deadline against the retained inputs.
 Type `APPROVE` only for that decision. The tag passphrase prompt is separate.
@@ -137,7 +160,8 @@ announcing coverage. No checkout needs to execute.
 
 Review the current decision and alerts on Tuesday, 08:00–10:00 America/New_York.
 Call `ctl.renew()`. Confirm one unchanged decision. The helper retries transient
-failures with fresh challenges. A reserved renewal resumes without another
+failures with fresh challenges. The committed references stay unchanged.
+There is no weekly Bolt command, extra prompt or companion signature. A reserved renewal resumes without another
 approval. A change in kit, locations, release list or denials needs a separate
 material review. Add a release with `ctl.release`. For a denial call
 `ctl.change(denied=versions)` with the complete sorted list including all prior
@@ -184,7 +208,10 @@ over both configured routes. A provider acknowledgment alone cannot do that.
      a known interruption at this step. Absence alone cannot distinguish
      this case from a lost archive. If uncertain, stop for supervision.
      Exact resume checks private history against the signed local batch and
-     writes the archive before the first public change.
+     writes the archive before the first public change. The independent
+     witness records a one-time permission after the private manifest.
+     It is consumed before writing the archive. A missing archive without
+     that permission requires supervision, even if the local bytes match.
 
 2. For an eligible, unexpired reservation use `revision = saved["revision"]`
    and `policy_digest = saved["policy_digest"]`. Supply the original metadata
@@ -217,6 +244,10 @@ over both configured routes. A provider acknowledgment alone cannot do that.
 5. For a supervised replacement authenticate the previous `recovery.Reference`
    and adjacent `recovery.Transition` with the old signed stop, predecessor
    history, recovery signature, replacement reference and exact initial policy.
+   For v3 include the exact files for all retained commitments, including
+   denied releases, plus the new release's pre-signed companion. Preserve
+   the Git origin of any retained live commitment. Supply `bolt_tool` for
+   verification. Use a capable measured K1 and recheck the new introduction.
    Supply the separately approved signed batch and matching pre-signed local
    tag in a new generation. Use `ctl.replacement(prior, step, batch, run_id, attempt, **hosting)`.
    Check the authenticated effective deadline, CI jobs and object digests
