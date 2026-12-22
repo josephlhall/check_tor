@@ -87,7 +87,7 @@ class Numbered:
         objects[digest + ".policy"] = read(digest + ".policy")
         return n, objects
 
-    def fetch(self, profile, anchor, now, cache, previous):
+    def fetch(self, profile, anchor, now, cache, previous, *, coverage=None):
         from . import records
 
         c.require(c.digest(c.encode(profile)) == self.pin, "wrong discovery profile")
@@ -122,6 +122,6 @@ class Numbered:
                 (staged / "root_history").mkdir()
                 for item in history.iterdir():
                     (staged / "root_history" / item.name).write_bytes(tuf._read(item))
-            policy, _ = records.fetch(profile, anchor, objects, now, staged, previous)
+            policy, _ = records.fetch(profile, anchor, objects, now, staged, previous, coverage=coverage)
             c.require(policy["revision"] == n, "policy disagrees with timestamp slot")
-        return records.fetch(profile, anchor, objects, now, cache, previous)
+        return records.fetch(profile, anchor, objects, now, cache, previous, coverage=coverage)

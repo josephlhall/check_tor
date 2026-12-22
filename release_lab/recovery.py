@@ -38,11 +38,11 @@ class Reconstruction:
     incident_history_clear: bool
 
 
-def historical(profile, raw, previous=None):
+def historical(profile, raw, previous=None, *, coverage=None):
     """Validate an archived decision at its own approval time."""
     candidate = r.decode(raw, 512000)
     c.require("approved" in candidate, "missing archival approval time")
-    return r.policy(profile, raw, candidate["approved"], previous)
+    return r.policy(profile, raw, candidate["approved"], previous, coverage=coverage)
 
 
 def _with_stop(reader, profile, raw):
@@ -51,13 +51,13 @@ def _with_stop(reader, profile, raw):
                              incidents.Evidence(notice=incidents.notice_reply(profile, raw)))
 
 
-def _history(profile, decisions, previous):
+def _history(profile, decisions, previous, coverage):
     for raw in decisions:
-        previous = historical(profile, raw, previous)
+        previous = historical(profile, raw, previous, coverage=coverage)
     return previous
 
 
-def verify_link(current, step, now, initial=None):
+def verify_link(current, step, now, initial=None, *, coverage=None):
     """Authenticate the same adjacent generation link on both sides of a handoff."""
     r.decode(step.stop)
     r.decode(step.checkpoint)
@@ -65,13 +65,13 @@ def verify_link(current, step, now, initial=None):
     checkpoint = c.authenticate(step.checkpoint, current, "recovery")
     c.require(checkpoint["incident"] == c.digest(c.encode(notice)), "archive incident mismatch")
     c.require(checkpoint["predecessor"] == c.digest(step.predecessor), "genuine archive mismatch")
-    previous = _history(current, step.history, initial)
-    archive = historical(current, step.predecessor, previous)
+    previous = _history(current, step.history, initial, coverage)
+    archive = historical(current, step.predecessor, previous, coverage=coverage)
     replacement = step.replacement.checked(current["project"])
     c.require(replacement["generation"] == current["generation"] + 1
               and checkpoint["replacement"] == step.replacement.pin, "nonadjacent replacement")
     c.require(checkpoint["policy"] == c.digest(step.initial), "replacement initial policy")
-    initial = historical(replacement, step.initial)
+    initial = historical(replacement, step.initial, coverage=coverage)
     c.require(initial["revision"] == 1
               and archive["approved"] <= initial["approved"] <= now, "replacement approval")
     c.continuity(archive, initial)
@@ -85,7 +85,7 @@ def _chain(reader, prior, steps, local, now):
     retired = []
     for index, step in enumerate(steps):
         _with_stop(reader, current, step.stop)
-        checkpoint, replacement, initial = verify_link(current, step, now, initial)
+        checkpoint, replacement, initial = verify_link(current, step, now, initial, coverage=reader.coverage)
         entry = dict(pin=r.scope(current)["profile"], generation=current["generation"],
                      policy=c.digest(step.predecessor))
         if index == 0 and local is not None:
@@ -93,7 +93,7 @@ def _chain(reader, prior, steps, local, now):
             if checkpoint["disputed"] == local_digest and local_digest != entry["policy"]:
                 entry["disputed"] = local_digest
             else:
-                historical(current, step.predecessor, local)
+                historical(current, step.predecessor, local, coverage=reader.coverage)
         retired.append(entry)
         current = replacement
     return current, initial, retired
@@ -111,13 +111,13 @@ def _require_floors(cache, required):
                   "restored TUF floors")
 
 
-def _reconstruct(profile, reconstruction, state, now):
+def _reconstruct(profile, reconstruction, state, now, *, coverage=None):
     c.require(reconstruction is not None and reconstruction.incident_history_clear is True,
               "independent reconstruction of incident history required")
     c.integer(reconstruction.time)
     c.require(now >= reconstruction.time, "reconstructed time regression")
     local = state["policy"] if state else None
-    previous = historical(profile, reconstruction.policy, local)
+    previous = historical(profile, reconstruction.policy, local, coverage=coverage)
     c.require(previous["approved"] <= reconstruction.time, "reconstruction approval time")
     return previous
 
@@ -173,12 +173,13 @@ def recover(exchange, prior, steps, final, reply, introduction, peer, transport,
             current_from = initial
         else:
             c.require(prior.pin == final.pin, "missing recovery transition")
-            current_from = _reconstruct(old, reconstruction, state, now)
+            current_from = _reconstruct(old, reconstruction, state, now, coverage=reader.coverage)
         c.require(result.allowed, "current recovery authority is refused")
-        previous = _history(candidate, final_history, current_from)
+        previous = _history(candidate, final_history, current_from, reader.coverage)
         try:
             current = enrollment.decision(candidate, final.anchor, objects(), now, cache,
-                                          previous, tuple(step.checkpoint for step in steps))
+                                          previous, tuple(step.checkpoint for step in steps),
+                                          coverage=reader.coverage)
             if not steps:
                 # A lost cache can be rebuilt from the pinned root and fresh TUF
                 # metadata, but the replacement must meet every independent floor.

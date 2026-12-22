@@ -174,6 +174,11 @@ def validate_releases(policy, profile):
 def continuity(old, new):
     require(new["releases"][:len(old["releases"])] == old["releases"], "changed tuple")
     require(set(old["denied"]) <= set(new["denied"]), "forgotten denial")
+    # This same check guards skipped revisions and signed generation changes.
+    if old["kind"] == "policy-v3":
+        require(new["kind"] == "policy-v3", "coverage downgrade")
+        refs = old["commitments"]
+        require(new["commitments"][:len(refs)] == refs, "changed companion history")
 
 
 def seal(body, pair):

@@ -133,12 +133,50 @@ def kit(profile, envelope):
     return body
 
 
-def policy(profile, raw, now, previous=None):
+def companion_name(ref):
+    c.fields(ref, "sha384 size")
+    c.matches(ref["sha384"], SHA384, "companion SHA-384")
+    c.integer(ref["size"])
+    c.require(ref["size"] <= 65536, "companion size")
+    return ref["sha384"] + ".bolt"
+
+
+def read_companion(get, ref):
+    raw = get(companion_name(ref))
+    c.require(type(raw) is bytes and len(raw) == ref["size"] and H(raw) == ref["sha384"],
+              "missing or changed release companion")
+    return raw
+
+
+def check_coverage(policy, coverage):
+    """Only independently frozen tuple hashes can exempt a release from Bolt."""
+    v3 = policy["kind"] == "policy-v3"
+    if coverage is None:
+        c.require(not v3, "independent coverage pins required")
+        return
+    c.require(type(coverage) is tuple and len(coverage) <= 128, "invalid coverage pins")
+    for pin in coverage:
+        c.matches(pin, SHA384, "legacy tuple hash")
+    rows = policy["releases"]
+    prefix = tuple(H(c.encode(row)) for row in rows[:len(coverage)])
+    c.require(prefix == coverage[:len(rows)], "legacy release changed")
+    if not v3:
+        c.require(len(rows) <= len(coverage), "uncovered release in legacy policy")
+        return
+    refs = policy["commitments"]
+    c.require(type(refs) is list and len(refs) == len(rows) - len(coverage),
+              "incomplete companion list")
+    c.require(len({companion_name(ref) for ref in refs}) == len(refs),
+              "duplicate companion reference")
+
+
+def policy(profile, raw, now, previous=None, *, coverage=None):
     """Check semantics after TUF verification, or against authenticated history."""
     p = decode(raw, 512000)
+    v3 = p.get("kind") == "policy-v3"
     c.fields(p, "kind project generation profile revision approved expires previous "
-                "releases denied kit locations")
-    _identity(profile, p, "policy-v2")
+                "releases denied kit locations" + (" commitments" if v3 else ""))
+    _identity(profile, p, "policy-v3" if v3 else "policy-v2")
     for value in (now, p["revision"], p["approved"], p["expires"]):
         c.integer(value)
     c.require(p["approved"] <= now < p["expires"] <= p["approved"] + profile["lifetime"],
@@ -149,6 +187,7 @@ def policy(profile, raw, now, previous=None):
         c.matches(p["previous"], c.HEX, "predecessor")
     c.require(type(p["releases"]) is list and 1 <= len(p["releases"]) <= 128, "release count")
     c.validate_releases(p, profile)
+    check_coverage(p, coverage)
     grant = kit(profile, p["kit"])
     c.require(p["revision"] != 1 or grant["revision"] == 1, "initial kit revision")
     locations = p["locations"]
@@ -158,7 +197,8 @@ def policy(profile, raw, now, previous=None):
         c.require(loc["platform"] == asset["platform"], "platform mismatch")
         native.kit_url(profile["kit_origin"], loc["file_id"])
     if previous is not None:
-        _identity(profile, previous, "policy-v2")
+        _identity(profile, previous, "policy-v3" if previous["kind"] == "policy-v3" else "policy-v2")
+        check_coverage(previous, coverage)
         delta = p["revision"] - previous["revision"]
         c.require(delta >= 0 and p["approved"] >= previous["approved"], "policy regression")
         if not delta:
@@ -168,20 +208,27 @@ def policy(profile, raw, now, previous=None):
         # Gaps preserve known cumulative history but prove nothing about unseen R.
         c.continuity(previous, p)
         old = previous["kit"]["body"]
+        if v3 and previous["kind"] == "policy-v2":
+            c.require(grant["minimum"] > old["revision"], "legacy kit still permitted")
+            # Skipped revisions need only preserve cumulative history. A directly
+            # observed cutover is a separate material decision, never a release.
+            if delta == 1:
+                c.require(not p["commitments"] and p["releases"] == previous["releases"]
+                          and grant["minimum"] == grant["revision"], "invalid coverage activation")
         c.require(grant["minimum"] >= old["minimum"] and
                   (grant["revision"] > old["revision"] or p["kit"] == previous["kit"]),
                   "kit rollback or conflict")
     return p
 
 
-def fetch(profile, anchor, objects, now, cache, previous=None):
+def fetch(profile, anchor, objects, now, cache, previous=None, *, coverage=None):
     """Use a private, locked, generation-specific cache and an already pinned profile."""
     c.integer(now)
     c.require(c.digest(anchor) == profile["anchor"], "anchor pin")
     if isinstance(objects, Numbered):
-        return objects.fetch(profile, anchor, now, cache, previous)
+        return objects.fetch(profile, anchor, now, cache, previous, coverage=coverage)
     raw = tufpath.fetch(anchor, objects, now, cache, reserved=frozenset(_reserved(profile)))
-    p = policy(profile, raw, now, previous)
+    p = policy(profile, raw, now, previous, coverage=coverage)
     return p, min(p["expires"], tufpath.deadline(cache))
 
 

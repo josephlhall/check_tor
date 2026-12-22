@@ -89,7 +89,8 @@ def _asset(body, platform):
 class Reader:
     """One durable state store for a reader and project."""
 
-    def __init__(self, home: Path, project: str):
+    def __init__(self, home: Path, project: str, *, coverage=None):
+        self.coverage = coverage
         matches(project, r"[a-z][a-z0-9-]{0,62}", "reader project")
         self.project = project
         self.home = Path(home)
@@ -208,7 +209,7 @@ class Reader:
             require(now >= previous_state["time"], "clock regression")
             history = list(previous_state["history"])
             if previous_state["pin"] == pin:
-                r.policy(profile, encode(policy), now, previous_state["policy"])
+                r.policy(profile, encode(policy), now, previous_state["policy"], coverage=self.coverage)
                 self._check_floors(cache, previous_state["floors"])
                 current = r.kit(profile, previous_state["installed"]["grant"])["revision"]
                 require(r.kit(profile, policy["kit"])["revision"] >= current, "kit downgrade")
@@ -338,7 +339,8 @@ class Reader:
             require(source.origin == profile["metadata_origin"], "metadata origin")
             cache = self.cache(profile)
             self._check_floors(cache, state["floors"])
-            policy, deadline = r.fetch(profile, anchor, source.metadata(), now, cache, state["policy"])
+            policy, deadline = r.fetch(profile, anchor, source.metadata(), now, cache, state["policy"],
+                                       coverage=self.coverage)
         except (OSError, ValueError):
             self._incident(profile, source)
             raise

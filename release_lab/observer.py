@@ -30,10 +30,20 @@ def _match(value, pattern):
     return isinstance(value, str) and re.fullmatch(pattern, value) is not None
 
 
+def _extension(body, kind):
+    if body.get("kind") != kind + "-v2":
+        c.require(body.get("kind") == kind + "-v1", "observation identity")
+        return ""
+    count = body.get("companions")
+    c.require(_positive(count) and count <= 128, "invalid companion count")
+    return " companions"
+
+
 def _request(raw, scope, name):
     body = records.decode(raw, _EXCHANGE_LIMIT)
-    c.fields(body, "kind project generation profile observer challenge issued until")
-    c.require(body["kind"] == "observe-v1" and all(body[key] == value for key, value in scope.items())
+    c.fields(body, "kind project generation profile observer challenge issued until"
+             + _extension(body, "observe"))
+    c.require(all(body[key] == value for key, value in scope.items())
               and body["observer"] == name, "observation request identity")
     c.require(_match(body["challenge"], _CHALLENGE) and _positive(body["issued"])
               and _positive(body["until"]) and body["until"] == body["issued"] + 120,
@@ -44,8 +54,8 @@ def _request(raw, scope, name):
 def _receipt(raw, scope, name):
     body = records.decode(raw, _EXCHANGE_LIMIT)
     c.fields(body, "kind project generation profile observer challenge observed revision policy deadline "
-                   "dns dns_sha384 stop stop_sha384")
-    c.require(body["kind"] == "receipt-v1" and all(body[key] == value for key, value in scope.items())
+                   "dns dns_sha384 stop stop_sha384" + _extension(body, "receipt"))
+    c.require(all(body[key] == value for key, value in scope.items())
               and body["observer"] == name, "receipt identity")
     c.require(_match(body["challenge"], _CHALLENGE) and _positive(body["observed"]),
               "receipt challenge or observed time")
@@ -97,10 +107,14 @@ class Gate:
             c.require(row == (c.encode(self.scope), peer.name), "observation gate identity mismatch")
             db.execute("UPDATE gate SET session=?, pending=NULL", (self.session,))
 
-    def issue(self, now: int) -> bytes:
+    def issue(self, now: int, *, companions=0) -> bytes:
         c.integer(now)
-        request = c.encode(dict(kind="observe-v1", **self.scope, observer=self.peer.name,
-                                challenge=secrets.token_hex(32), issued=now, until=now + 120))
+        c.require(type(companions) is int and 0 <= companions <= 128, "invalid companion count")
+        request = dict(kind="observe-v1", **self.scope, observer=self.peer.name,
+                       challenge=secrets.token_hex(32), issued=now, until=now + 120)
+        if companions:
+            request.update(kind="observe-v2", companions=companions)
+        request = c.encode(request)
         with _serialized(self.path) as db:
             session, floor = db.execute("SELECT session, floor FROM gate").fetchone()
             c.require(session == self.session, "observation gate restarted")
@@ -137,6 +151,8 @@ class Gate:
                 c.require(now >= floor, "observation controller clock regressed")
                 request = _request(raw, self.scope, self.peer.name)
                 c.require(body["challenge"] == request["challenge"], "observation challenge mismatch")
+                c.require(body.get("companions") == request.get("companions"),
+                          "missing companion observation")
                 c.require(request["issued"] <= body["observed"] <= now < request["until"],
                           "observation outside challenge window")
                 c.require(body["dns"] == ["check", "check"] and body["stop"] == "absent",
@@ -177,7 +193,9 @@ class Evaluation:
 class Observer:
     """Read anonymously under independent local trust, without signing authority."""
 
-    def __init__(self, home: Path, profile: dict, anchor: bytes, peer: Peer, installed):
+    def __init__(self, home: Path, profile: dict, anchor: bytes, peer: Peer, installed, *,
+                 coverage=None):
+        self.coverage = coverage
         self.home, self.anchor, self.peer, self.installed = home, anchor, peer, installed
         self.profile = records.profile(c.encode(profile), records.scope(profile)["profile"],
                                        profile["project"], anchor)
@@ -205,7 +223,7 @@ class Observer:
             evidence = None
         return incidents.inspect(self.home / "incidents", self.profile, evidence)
 
-    def evaluate(self, now: int, read_objects, read_incidents) -> Evaluation:
+    def evaluate(self, now: int, read_objects, read_incidents, *, companions=0) -> Evaluation:
         c.integer(now)
         with _serialized(self.lock):
             state = self._state()
@@ -218,14 +236,23 @@ class Observer:
             decision, deadline, error = None, None, None
             try:
                 c.require(not regressed, "observer clock regressed")
-                policy, deadline = records.fetch(self.profile, self.anchor, read_objects(), now,
-                                                 self.home / "tuf", state["policy"])
+                objects = read_objects()
+                policy, deadline = records.fetch(self.profile, self.anchor, objects, now,
+                                                 self.home / "tuf", state["policy"], coverage=self.coverage)
                 # Keep authenticated continuity even if the installed kit cannot confirm the policy.
                 state["policy"] = policy
                 minimum = policy["kit"]["body"]["minimum"]
                 installed = self.installed(policy)
                 c.require(_positive(installed) and minimum <= installed <= policy["kit"]["body"]["revision"],
                           "observer installed kit is incompatible")
+                if companions:
+                    # The controller asks for a suffix length, never a digest or
+                    # URL. The observer must find these bytes on its own channel.
+                    refs = policy.get("commitments", [])
+                    c.require(len(refs) >= companions, "missing companion references")
+                    journal.save(self.path, state)
+                    for ref in refs[-companions:]:
+                        records.read_companion(objects.get, ref)
                 decision = policy
             except (OSError, ValueError) as exc:
                 error = str(exc)
@@ -261,13 +288,15 @@ class Observer:
         request = _request(raw, self.scope, self.peer.name)
         # An expired challenge cannot authorize a reply. Its arrival still
         # provides local time and an opportunity to learn a withdrawal.
-        result = self.evaluate(now, read_objects, read_incidents)
+        result = self.evaluate(now, read_objects, read_incidents, companions=request.get("companions", 0))
         c.require(request["issued"] <= now < request["until"], "observation request expired or future")
         revision, policy, deadline = result.decision
         body = dict(kind="receipt-v1", **self.scope, observer=self.peer.name,
                     challenge=request["challenge"], observed=now, revision=revision,
                     policy=policy, deadline=deadline, dns=result.dns, dns_sha384=result.dns_sha384,
                     stop=result.stop, stop_sha384=result.stop_sha384)
+        if "companions" in request:
+            body.update(kind="receipt-v2", companions=request["companions"])
         return Reply(self.peer, c.encode(body))
 
 
