@@ -133,6 +133,13 @@ def _history(repo, commit, tool, home, expected=None):
     c.require(type(ancestry) is dict and ancestry.get("kind") == "complete_to_roots"
               and ancestry.get("shallow_grafts") == [],
               "Bolt requires complete ancestry")
+    # A gitlink names a commit in another repository. Complete local
+    # ancestry alone would not establish the contents of that checkout.
+    modules = result.get("submodules")
+    c.require(type(modules) is dict and set(modules) == {
+        "legacy_sha1_gitlinks", "asserted_blake3_gitlinks", "verified_submodules"
+    } and all(type(count) is int and count == 0 for count in modules.values()),
+              "unsupported release gitlinks")
     links = result.get("links")
     c.require(type(links) is dict and links.get("ambiguous") is False
               and result.get("unknown_companion_algorithms") == [], "ambiguous Bolt history result")

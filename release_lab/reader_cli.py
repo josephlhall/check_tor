@@ -50,6 +50,8 @@ def build(output, verified, trust, introduction, *, rehearsal=False):
     files = verified.files
     authority = reader.Authority(files["profile.json"], files["root.json"], trust)
     profile = authority.checked()
+    c.require(kits.coverage_pins(files) == trust.coverage
+              and introduction.minimum_revision >= trust.activation, "reader coverage pins")
     origins = (trust.git_origin, trust.metadata_origin, trust.stop_origin, trust.kit_origin,
                *trust.resolvers)
     c.require(all(urlsplit(url).hostname.endswith(".invalid") == rehearsal for url in origins)
@@ -69,7 +71,7 @@ def build(output, verified, trust, introduction, *, rehearsal=False):
     config = dict(trust=asdict(trust), introduction=asdict(introduction), rehearsal=rehearsal)
     with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(layout.items()):
-            if name != "ssh":  # Only the policy-selected kit may run the SSH helper.
+            if name not in {"ssh", "git-bolt"}:  # Only run helpers from the selected kit.
                 archive.writestr(name, data)
         for name in ("profile.json", "root.json"):
             archive.writestr(name, files[name])
@@ -97,7 +99,7 @@ def _fetch(folder, origin, version):
 def run(root, args):
     config = c.decode((root / "introduction.json").read_bytes())
     pins = config["trust"]
-    trust = reader.Trust(**{**pins, "resolvers": tuple(pins["resolvers"])})
+    trust = reader.Trust.unpack(pins)
     authority = reader.Authority((root / "profile.json").read_bytes(),
                                  (root / "root.json").read_bytes(), trust)
     authority.checked()
@@ -134,6 +136,8 @@ def run(root, args):
             _fetch(repo, trust.git_origin, args.version)
         release = client.checkout(args.version, repo, args.destination, int(time.time()))
     label = "TEST ONLY" if fixture else "VERIFIED"
+    if release.get("history") is True:
+        label += " HISTORY"
     print(label, trust.project, args.version, release["commit"])
 
 

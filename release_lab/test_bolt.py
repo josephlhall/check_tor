@@ -143,15 +143,51 @@ class History(unittest.TestCase):
         self.assertTrue((dest / "README.md").is_file())
         self.assertEqual((dest / ".git" / "HEAD").read_text().strip(), commit)
 
+        wrong = bolt.sign(profile, entry, "0" * 52, self.ssh, self.home / "disposable")
+        signed = bolt.verify(profile, entry, wrong, self.ssh)
         with self.assertRaises(ValueError):
             g.checkout(self.repo, self.top / "refused", "quince", entry, self.ssh,
-                       bolt_check=lambda work, oid: bolt.check(work, oid, "0" * 52, self.tool))
+                       bolt_check=lambda work, oid: bolt.check(work, oid, signed, self.tool))
         self.assertFalse((self.top / "refused").exists())
         hook = mock.Mock()
         with self.assertRaises(ValueError):
             g.checkout(self.repo, self.top / "bad-tag", "quince", dict(entry, tag=self.root),
                        self.ssh, bolt_check=hook)
         hook.assert_not_called()
+
+    def test_gitlink_is_not_a_verified_checkout(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.root},other")
+        self.git("commit", "-m", "Link to another repository")
+        with self.assertRaisesRegex(ValueError, "unsupported release gitlinks"):
+            bolt.expectation(self.repo, self.oid("HEAD"), self.tool)
+
+    def test_bytes_mode_symlink_and_parent_order(self):
+        def record():
+            self.git("add", "-A")
+            self.git("commit", "-m", "Review")
+            return self.oid("HEAD")
+
+        path = self.repo / "README.md"
+        path.write_text("new bytes")
+        changed = record()
+        self.git("update-index", "--chmod=+x", "README.md")
+        self.git("commit", "-m", "Review")
+        executable = self.oid("HEAD")
+        link = self.repo / "link"
+        link.symlink_to("README.md")
+        first = record()
+        link.unlink()
+        link.symlink_to("other")
+        second = record()
+        tree = self.oid("HEAD^{tree}")
+
+        def merge(left, right):
+            return self.git("commit-tree", tree, "-p", left, "-p", right, "-m", "Review").decode().strip()
+
+        commits = [self.root, changed, executable, first, second,
+                   merge(first, second), merge(second, first)]
+        digests = {bolt.expectation(self.repo, commit, self.tool) for commit in commits}
+        self.assertEqual(len(digests), len(commits))
 
     def test_missing_ancestor_object(self):
         older_blob = self.oid("HEAD:README.md")
@@ -184,6 +220,8 @@ class History(unittest.TestCase):
                 bolt.check(self.repo, self.root, expected, tool)
         valid = dict(profile=bolt._PROFILE, commit_sha1=self.root, b3=expected,
                      ancestry=dict(kind="complete_to_roots", shallow_grafts=[]),
+                     submodules=dict(legacy_sha1_gitlinks=0, asserted_blake3_gitlinks=0,
+                                     verified_submodules=0),
                      links=dict(ambiguous=False), unknown_companion_algorithms=[])
         control = c.encode(valid)
         outputs = (
