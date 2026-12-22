@@ -65,6 +65,7 @@ def _command(program, args, cwd, home, *, data=None, action=None):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_NO_LAZY_FETCH": "1",
         "GIT_ATTR_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ALLOW_PROTOCOL": "",
@@ -118,8 +119,8 @@ def _copy_file(source, destination):
         shutil.copyfileobj(src, dst)
 
 
-def _snapshot_source(repo, target, name):
-    """Import objects and the exact tag ref without running Git in the source."""
+def _snapshot_objects(repo, target):
+    """Import only regular object files without running Git in the source."""
     source = _directory(repo)
     if os.path.lexists(repo / ".git"):
         source = _directory(repo / ".git")
@@ -136,6 +137,12 @@ def _snapshot_source(repo, target, name):
         for part in _directory(packs).iterdir():
             if _PACK.fullmatch(part.name):
                 _copy_file(part, target / "objects" / "pack" / part.name)
+    return source
+
+
+def _snapshot_source(repo, target, name):
+    """Import objects and the exact tag ref without running Git in the source."""
+    source = _snapshot_objects(repo, target)
     tags = source / "refs" / "tags"
     loose = tags / name
     if os.path.lexists(loose):
@@ -199,10 +206,12 @@ def _prepare_inputs(private, project, entry, revocation):
 
 
 def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path, *,
-             revocation: tuple[Path, str] | None = None) -> None:
+             revocation: tuple[Path, str] | None = None, bolt_check=None) -> None:
     """Install the already authorized commit in a new destination after verification.
 
     If policy requires a KRL, supply its independently authenticated SHA-256.
+    A supplied Bolt check must raise on failure. It runs on the isolated objects
+    after the tag signature passes and before any checkout files are written.
     The destination parent and the SSH verifier must be trusted local inputs.
     """
     _entry(project, entry)
@@ -236,6 +245,8 @@ def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path
                 "-Y", "verify", "-f", allowed, "-I", f"release@{project}",
                 "-n", "git", "-s", signature, *revoke_args,
             ], work, private, data=signed)
+            if bolt_check is not None:
+                bolt_check(work, commit_oid)
             _git(work, private, "checkout", "--no-recurse-submodules", "--detach", commit_oid, "--")
             _require(_git(work, private, "rev-parse", "--verify", "HEAD")
                      == commit_oid.encode("ascii") + b"\n", "checkout resolved a different commit")
