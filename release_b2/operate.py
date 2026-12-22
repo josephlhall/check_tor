@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 from urllib.parse import urlsplit
 
-from release_lab import channel, enrollment, evidence, journal, native, observer, publisher, renewal, schedule
+from release_lab import channel, enrollment, evidence, journal, kits, native, observer, publisher, renewal, schedule
 from release_lab import contract as c, publication as p, records, recovery, tufpath
 from . import history, hosting
 
@@ -29,6 +29,8 @@ class Site:
     resolvers: tuple[str, str]
     witness: Path
     predecessor_sha384: str | None = None
+    coverage: tuple[str, ...] | None = None
+    bolt_sha384: str | None = None
 
     def load(self, profile_bytes, root):
         c.require(records.H(profile_bytes) == self.profile_sha384, "independent profile mismatch")
@@ -181,7 +183,11 @@ class Controller:
             c.require(records.H(c.encode(policy["kit"])) == installed_grant,
                       "confirm observer installation for this grant")
             for location in policy["locations"]:
-                enrollment.download_package(profile, root, policy, location["platform"], reader.download)
+                platform = location["platform"]
+                files = enrollment.download_package(profile, root, policy, platform, reader.download)
+                if policy["kind"] == "policy-v3":
+                    kits.from_members(profile, platform, files, policy["kit"], root,
+                                      coverage=site.coverage)
             return True
 
         def sign(policy):
@@ -196,7 +202,8 @@ class Controller:
 
         self.pub = p.Publisher(ledger, profile, root, None, sign,
                                observer.Gate(gate_path, profile, name), observe,
-                               incident.read_incidents, clock=_now, preflight=preflight, numbered=mode)
+                               incident.read_incidents, clock=_now, preflight=preflight, numbered=mode,
+                               coverage=site.coverage)
 
     def _guard(self):
         # Refresh after local key unlock, GitHub inspection or B2 ticket acquisition.
@@ -212,7 +219,8 @@ class Controller:
         return hosting.GitHubRelease(repository=self.site.repository,
             repository_id=self.site.repository_id, project=self.site.project,
             version=version, commit=commit, signer=signer, guard=self._guard,
-            state=self.folder / f"github-{version}.json", **options)
+            state=self.folder / f"github-{version}.json", bolt_sha384=self.site.bolt_sha384,
+            **options)
 
     def release(self, version, commit, signer, run_id, attempt, *, kit=None, locations=None, **options):
         c.integer(run_id)
@@ -226,7 +234,7 @@ class Controller:
         git = self._github(version, commit, signer, run_id=run_id, attempt=attempt, **options)
         ci = git.ci()
         package = dict(kit=kit, locations=locations)
-        preview = self.pub.preview_release(review, deadline, ci=ci, **package)
+        preview = self.pub.preview_release(review, deadline, ci=ci, git=git, **package)
         self._until = preview["deadline"]
         approved = _confirm(preview, signer=signer, repository=self.site.repository,
                             run=run_id, attempt=attempt, title=options["title"], notes=options["notes"])
@@ -246,7 +254,8 @@ class Controller:
     def replacement(self, prior, step, batch, run_id, attempt, **options):
         """Import only an independently authorized adjacent generation and signed tag."""
         c.require(records.H(prior.profile) == self.site.predecessor_sha384, "wrong prior authority")
-        _, profile, policy = recovery.verify_link(prior.checked(self.site.project), step, _now())
+        _, profile, policy = recovery.verify_link(prior.checked(self.site.project), step, _now(),
+                                                  coverage=self.site.coverage)
         c.require(profile == self.profile and self.pub.head() is None and self.pub.reservation() is None,
                   "wrong replacement or existing reservation")
         entry = policy["releases"][-1]
@@ -264,10 +273,10 @@ class Controller:
         self.pub.reserve_replacement(prior, step, batch, ci, _now(), confirm=confirm)
         return self.pub.resume(_now(), git, expected=(1, c.digest(step.initial)))
 
-    def change(self, *, denied=None, kit=None, locations=None):
+    def change(self, *, denied=None, kit=None, locations=None, activate=False):
         policy, summary = self.pub.preview_change(
             _now(), tufpath.planned_deadline(self.root, _now()),
-            denied=denied, kit=kit, locations=locations)
+            denied=denied, kit=kit, locations=locations, activate=activate)
         self._until = summary["deadline"]
         approved = _confirm(summary)
         review = p.Change(self.site.project, self.profile["generation"], summary["previous"],

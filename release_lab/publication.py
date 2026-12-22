@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import contract as c, incidents, journal, numbered as numbered_records, records
+from . import bolt, contract as c, incidents, journal, numbered as numbered_records, records
 from .private_history import History, HistoryError, Unavailable
 from .publisher import (
     TIMESTAMP, CIResult, EmergencyStop, Indeterminate, MemoryStore, PublicationError,
@@ -209,7 +209,7 @@ class Publisher:
 
     def __init__(self, path: Path, profile: dict, anchor: bytes, store: MemoryStore,
                  sign_policy, gate, observe, evidence, *, clock=None, preflight=None,
-                 numbered: NumberedPublication | None = None):
+                 numbered: NumberedPublication | None = None, coverage=None):
         self.path, self.anchor, self.store = path, anchor, store
         self.sign_policy, self.gate, self.observe = sign_policy, gate, observe
         self.evidence, self.clock, self.preflight = evidence, clock, preflight
@@ -217,6 +217,7 @@ class Publisher:
                                        profile["project"], anchor)
         self.scope = records.scope(self.profile)
         self.numbered = numbered
+        self.coverage = coverage
         if numbered is not None and (self.path.resolve() == numbered.continuity.path.resolve()
                                      or store is not None):
             raise PublicationError("numbered publication requires a separate continuity store and scoped I/O")
@@ -242,9 +243,27 @@ class Publisher:
             if self._history is not None and (not self.history_id or self._history.scope != self.scope):
                 raise Indeterminate("private history scope mismatch")
             self._pin_history(db)
+            self._pin_coverage(db)
+            self._policy(self._row(db, _PENDING))
+            self._policy(self._row(db, _CONFIRMED))
             if numbered is not None:
                 with _serialized(numbered.continuity.path) as witness:
                     self._pin_history(witness)
+                    self._pin_coverage(witness)
+
+    def _pin_coverage(self, db):
+        # A legacy deployment can add an independent prefix once. Subsequent
+        # operation cannot turn off enforcement or choose a different prefix.
+        db.execute("CREATE TABLE IF NOT EXISTS coverage_pin "
+                   "(id INT PRIMARY KEY CHECK (id=1), prefix BLOB NOT NULL)")
+        if self.coverage is not None:
+            for pin in self.coverage:
+                c.matches(pin, r"[0-9a-f]{96}", "frozen legacy tuple hash")
+            db.execute("INSERT OR IGNORE INTO coverage_pin VALUES (1, ?)",
+                       (c.encode(list(self.coverage)),))
+        saved = db.execute("SELECT prefix FROM coverage_pin WHERE id=1").fetchone()
+        if saved is not None and (self.coverage is None or saved[0] != c.encode(list(self.coverage))):
+            raise Indeterminate("frozen legacy coverage changed")
 
     @property
     def history(self):
@@ -302,7 +321,9 @@ class Publisher:
                                frozenset(checked["successful_jobs"]))
                       if checked.get("ci_displayed") else None)
                 preview = self._release_preview(SimpleNamespace(**checked), c.decode(raw),
-                                                summary["deadline"], ci)
+                                                summary["deadline"], ci,
+                                                digest=checked.get("bolt_digest"),
+                                                signer=checked.get("signer"))
                 if "confirmed_at" in summary:
                     preview["confirmed_at"] = summary["confirmed_at"]
                 summary = preview
@@ -415,9 +436,12 @@ class Publisher:
                           f"FROM decisions WHERE status {relation} ? "
                           "ORDER BY revision DESC LIMIT 1", (_PENDING,)).fetchone()
 
-    @staticmethod
-    def _policy(row):
-        return records.decode(row[1], 512000) if row is not None else None
+    def _policy(self, row):
+        if row is None:
+            return None
+        policy = records.decode(row[1], 512000)
+        records.check_coverage(policy, self.coverage)
+        return policy
 
     def active(self, now=None):
         """Return the latest acknowledged decision, with optional live deadline filtering."""
@@ -492,7 +516,7 @@ class Publisher:
             objects = numbered_records.Numbered(self.profile, physical.get, floor=revision)
         with tempfile.TemporaryDirectory(prefix="policy-verification-") as tmp:
             policy, deadline = records.fetch(self.profile, self.anchor, objects, now,
-                                             Path(tmp) / "tuf", previous)
+                                             Path(tmp) / "tuf", previous, coverage=self.coverage)
         if c.encode(policy) != raw:
             raise PublicationError("authenticated batch contains a different policy")
         return deadline
@@ -502,12 +526,35 @@ class Publisher:
         return {TIMESTAMP, f"{revision}.targets.json", f"{revision}.snapshot.json",
                 c.digest(raw) + ".policy"}
 
+    def _validate(self, policy, now, previous=None):
+        return records.policy(self.profile, c.encode(policy), now, previous,
+                              coverage=self.coverage)
+
+    @staticmethod
+    def _changes(policy, previous):
+        fields = _CHANGES
+        if policy["kind"] == "policy-v3" or previous is not None and previous["kind"] == "policy-v3":
+            fields += ("kind", "commitments")
+        return {key: {"prior": None if previous is None else previous.get(key),
+                      "next": policy.get(key)} for key in fields
+                if previous is None or previous.get(key) != policy.get(key)}
+
+    @staticmethod
+    def _companions(policy, count):
+        refs = policy.get("commitments", [])[-count:] if count else []
+        return {records.companion_name(ref): ref for ref in refs}
+
+    @staticmethod
+    def _check_companions(refs, objects):
+        for name, ref in refs.items():
+            raw = objects.get(name)
+            if type(raw) is not bytes or bolt.reference(raw) != ref:
+                raise PublicationError(f"missing or differing commitment at {name}")
+
     def _summary(self, db, policy, previous, deadline, operation):
         row = db.execute("SELECT observation FROM decisions WHERE observation IS NOT NULL "
                          "ORDER BY revision DESC LIMIT 1").fetchone()
-        changes = {field: {"prior": None if previous is None else previous[field],
-                           "next": policy[field]} for field in _CHANGES
-                   if previous is None or previous[field] != policy[field]}
+        changes = self._changes(policy, previous)
         return dict(scope=self.scope.copy(), previous=0 if previous is None else previous["revision"],
                     revision=policy["revision"], approved=policy["approved"], deadline=deadline,
                     operation=operation, previous_policy=policy["previous"],
@@ -561,7 +608,12 @@ class Publisher:
     def _check_release_intent(self, db, preview):
         intent = {key: preview[key] for key in ("scope", "previous_policy", "revision",
                                                "version", "commit", "kit", "locations")}
+        if "bolt_digest" in preview:
+            intent.update(bolt_digest=preview["bolt_digest"], signer=preview["signer"],
+                          ci=preview["ci"])
         saved = self._release_intent(db)
+        if saved is not None and saved.get("companion_started"):
+            raise Indeterminate("unresolved companion signing; supervised recovery required")
         if saved is not None and c.encode(intent) != c.encode(saved):
             raise Indeterminate("release differs from unresolved release intent; "
                                 "retry the matching reviewed release")
@@ -576,7 +628,7 @@ class Publisher:
                                     "denial for that exact version before offering quiet renewal")
 
     def _new_policy(self, previous, now, kit=None, locations=None):
-        return dict(kind="policy-v2", **self.scope,
+        policy = dict(kind="policy-v2" if previous is None else previous["kind"], **self.scope,
                     revision=1 if previous is None else previous["revision"] + 1,
                     approved=now, expires=now + self.profile["lifetime"],
                     previous=None if previous is None else c.digest(c.encode(previous)),
@@ -585,6 +637,19 @@ class Publisher:
                     kit=kit if kit is not None else previous["kit"] if previous else None,
                     locations=locations if locations is not None
                     else previous["locations"] if previous else None)
+        if previous is not None and "commitments" in previous:
+            policy["commitments"] = previous["commitments"].copy()
+        return policy
+
+    def _check_activation(self, policy, previous):
+        if previous is None or previous["kind"] != "policy-v2" or policy["kind"] != "policy-v3":
+            raise PublicationError("activation requires a legacy predecessor")
+        grant, before = policy["kit"]["body"], previous["kit"]["body"]
+        if (self.coverage is None or self.numbered is None or policy["commitments"]
+                or policy["releases"] != previous["releases"]
+                or policy["denied"] != previous["denied"]
+                or grant["minimum"] != grant["revision"] or grant["minimum"] <= before["revision"]):
+            raise PublicationError("activation requires unchanged history and a new mandatory kit")
 
     def _planned_deadline(self, policy, role_deadline):
         c.integer(role_deadline)
@@ -605,7 +670,8 @@ class Publisher:
             deadline = self._planned_deadline(proposed, planned_role_deadline)
             return self._summary(db, proposed, previous, deadline, "renewal")
 
-    def preview_change(self, now, planned_role_deadline, *, kit=None, locations=None, denied=None):
+    def preview_change(self, now, planned_role_deadline, *, kit=None, locations=None, denied=None,
+                       activate=False):
         """Review a successor with explicit material changes and no new release."""
         with _serialized(self.path) as db:
             now = self._start(now)
@@ -615,14 +681,17 @@ class Publisher:
             proposed = self._new_policy(previous, now, kit, locations)
             if denied is not None:
                 proposed["denied"] = denied
-            policy = records.policy(self.profile, c.encode(proposed), now, previous)
+            if activate:
+                proposed.update(kind="policy-v3", commitments=[])
+                self._check_activation(proposed, previous)
+            policy = self._validate(proposed, now, previous)
             self._check_historical_drafts(db, policy["denied"])
             deadline = self._planned_deadline(policy, planned_role_deadline)
             summary = self._summary(db, policy, previous, deadline, "change")
             c.require(summary["changes"], "no material change")
             return policy, summary
 
-    def _release_preview(self, review, policy, deadline, ci=None):
+    def _release_preview(self, review, policy, deadline, ci=None, *, digest=None, signer=None):
         # The signed tag object is generated locally after review. Its commit
         # and version are reviewed here, and the adapter verifies the full entry.
         preview = dict(scope=self.scope.copy(), operation="release",
@@ -632,9 +701,12 @@ class Publisher:
         if ci is not None:
             preview["ci"] = dict(project=ci.project, commit=ci.commit,
                                  successful_jobs=sorted(ci.successful_jobs))
+        if digest is not None:
+            preview.update(bolt_digest=digest, signer=signer)
         return preview
 
-    def preview_release(self, review, planned_role_deadline, *, ci=None, kit=None, locations=None):
+    def preview_release(self, review, planned_role_deadline, *, ci=None, kit=None, locations=None,
+                        git=None):
         """Display the release identity, material inputs and effective deadline."""
         with _serialized(self.path) as db:
             now = self._start(review.approved_at)
@@ -647,7 +719,14 @@ class Publisher:
                 _check_release_ci(self.profile, review, ci)
             proposed = self._new_policy(previous, now, kit, locations)
             deadline = self._planned_deadline(proposed, planned_role_deadline)
-            preview = self._release_preview(review, proposed, deadline, ci)
+            digest = signer = None
+            if proposed["kind"] == "policy-v3":
+                if ci is None or git is None or git.signer not in self.profile["signers"]:
+                    raise PublicationError("covered release requires exact CI and an authorized signer")
+                signer = git.signer
+                digest = bolt.validate_digest(git.bolt_expectation())
+            preview = self._release_preview(review, proposed, deadline, ci,
+                                            digest=digest, signer=signer)
             self._check_release_intent(db, preview)
             return records.decode(c.encode(preview), 512000)
 
@@ -658,11 +737,8 @@ class Publisher:
                    (revision, raw, None if entry is None else c.encode(entry), deadline,
                     status, c.encode(summary)))
         physical = numbered_records.batch(revision, contents) if self.numbered is not None else contents
-        names = self._names(revision, raw)
-        if self.numbered is not None:
-            names = names - {TIMESTAMP} | {numbered_records.slot(revision)}
         db.executemany("INSERT INTO batch VALUES (?, ?, ?)",
-                       ((revision, name, physical[name]) for name in names))
+                       ((revision, name, body) for name, body in physical.items()))
         self._advance_continuity(db, before)
 
     def reserve_replacement(self, prior, step, batch, ci, now, *, confirm=None):
@@ -681,7 +757,7 @@ class Publisher:
             if db.execute("SELECT 1 FROM decisions").fetchone() or self._release_intent(db):
                 raise Indeterminate("replacement already started; reconcile existing history")
             old = prior.checked(self.profile["project"])
-            _, profile, policy = recovery.verify_link(old, step, now)
+            _, profile, policy = recovery.verify_link(old, step, now, coverage=self.coverage)
             c.require(profile == self.profile, "different supervised replacement")
             previous = records.decode(step.predecessor, 512000)
             c.require(len(policy["releases"]) == len(previous["releases"]) + 1,
@@ -692,7 +768,9 @@ class Publisher:
                       and set(self.profile["jobs"]) <= ci.successful_jobs, "replacement CI or release")
             raw = step.initial
             batch = batch.copy()
-            c.require(set(batch) == self._names(1, raw), "incomplete replacement archive")
+            refs = self._companions(policy, len(policy.get("commitments", [])))
+            c.require(set(batch) == self._names(1, raw) | refs.keys(), "incomplete replacement archive")
+            self._check_companions(refs, batch)
             deadline = self._fetch(raw, batch, now)
             self._check_window(self._start(now), policy, deadline)
             summary = self._summary(db, policy, None, deadline, "replacement")
@@ -723,6 +801,7 @@ class Publisher:
             row = db.execute("SELECT policy FROM decisions WHERE revision=1 AND status=?",
                              (_CONFIRMED,)).fetchone()
             raw = c.encode(policy)
+            refs = self._companions(policy, len(policy.get("commitments", [])))
             if row is not None:
                 if row[0] != raw:
                     raise PublicationError("conflicting recovered decision")
@@ -730,7 +809,7 @@ class Publisher:
             if self.numbered is None:
                 public = self.store.read_metadata()
             else:
-                public = self._read_numbered(1, raw)
+                public = self._read_numbered(1, self._names(1, raw) | refs.keys())
                 try:
                     if self.numbered.reader.get(numbered_records.slot(2)) is not None:
                         raise Indeterminate("replacement public head differs from supervised first decision")
@@ -738,10 +817,12 @@ class Publisher:
                     raise Indeterminate("replacement numbered readback unavailable") from exc
             if any(public.get(name) is None for name in self._names(1, raw)):
                 raise Indeterminate("recovered batch missing from store")
+            self._check_companions(refs, public)
+            exact = {name: public[name] for name in self._names(1, raw) | refs.keys()}
             deadline = self._fetch(raw, public, now)
             self._check_running()
             self._check_window(now, policy, deadline)
-            self._save(db, policy, raw, public, deadline, _CONFIRMED, None,
+            self._save(db, policy, raw, exact, deadline, _CONFIRMED, None,
                        self._summary(db, policy, None, deadline, "recovery"))
             return policy
 
@@ -792,6 +873,7 @@ class Publisher:
             self._check_review(review, previous)
             explicit_confirmation = confirmed_at is not None
             entry = None
+            companions = {}
             if operation == "change":
                 policy = records.decode(c.encode(change), 512000)
                 approved, confirmed_at = policy["approved"], review.approved_at
@@ -816,16 +898,26 @@ class Publisher:
                 self._check_approval_time(approved, confirmed_at, now, expected_deadline)
                 if operation == "release":
                     displayed_ci = ci if "ci" in preview else None
-                    expected = self._release_preview(review, policy, expected_deadline, displayed_ci)
+                    digest = signer = None
+                    if policy["kind"] == "policy-v3":
+                        if displayed_ci is None or git is None or git.signer not in self.profile["signers"]:
+                            raise PublicationError("covered release requires exact CI and an authorized signer")
+                        digest, signer = bolt.validate_digest(preview.get("bolt_digest")), git.signer
+                    expected = self._release_preview(review, policy, expected_deadline, displayed_ci,
+                                                     digest=digest, signer=signer)
                     if c.encode(expected) != c.encode(preview):
                         raise PublicationError("release differs from preview; obtain a fresh review")
                     intent = self._check_release_intent(db, expected)
                     expected["confirmed_at"] = confirmed_at
                     # Check all known policy fields before creating an immutable tag.
                     candidate = dict(version=review.version, commit=review.commit,
-                                     signer=self.profile["signers"][0], tag="0" * 40)
+                                     signer=signer or self.profile["signers"][0], tag="0" * 40)
                     proposed = dict(policy, releases=[*policy["releases"], candidate])
-                    records.policy(self.profile, c.encode(proposed), now, previous)
+                    if digest is not None:
+                        # The actual reference depends on the immutable tag and signature.
+                        proposed["commitments"] = [*policy["commitments"],
+                                                   dict(sha384="0" * 96, size=1)]
+                    self._validate(proposed, now, previous)
                     if self._needs_preflight(policy, previous):
                         if previous is not None:
                             raise PublicationError("kit and location changes require their own review")
@@ -835,25 +927,45 @@ class Publisher:
                     self._check_window(now, policy, expected_deadline)
                     entry = self._release_tag(db, review, ci, git, now, policy, expected, intent)
                     policy["releases"].append(entry)
+                    if digest is not None:
+                        c.require(entry["signer"] == signer, "tag signer differs from reviewed signer")
+                        git.verify(entry, "local", bolt_digest=digest)
+                        self._quiet()
+                        self._check_running()
+                        self._check_window(now, policy, expected_deadline)
+                        # Once signing may have begun, only an exact reservation
+                        # can be resumed. A missing result requires supervision.
+                        journal.save(self.intent_log, dict(intent, companion_started=True))
+                        companion = git.sign_companion(self.profile, entry, digest)
+                        c.require(git.verify_companion(self.profile, entry, companion) == digest,
+                                  "companion differs from reviewed expectation")
+                        ref = bolt.reference(companion)
+                        policy["commitments"].append(ref)
+                        companions[records.companion_name(ref)] = companion
                 else:
                     expected = self._summary(db, policy, previous, expected_deadline, operation)
                     if c.encode(expected) != c.encode(preview):
                         raise PublicationError("renewal differs from preview; obtain a fresh review")
             raw = c.encode(policy)
-            records.policy(self.profile, raw, now, previous)
+            self._validate(policy, now, previous)
             revision = policy["revision"]
             if revision != (1 if previous is None else previous["revision"] + 1) or policy["approved"] != approved:
                 raise PublicationError("reviewed policy revision or approval time mismatch")
             if previous is not None:
-                differences = {key for key in _CHANGES if policy[key] != previous[key]}
-                permitted = ({"releases"} if operation == "release" else
-                             {"denied", "kit", "locations"} if operation == "change" else set())
+                differences = self._changes(policy, previous).keys()
+                if "kind" in differences:
+                    if operation != "change":
+                        raise PublicationError("activation requires a separate material change")
+                    self._check_activation(policy, previous)
+                permitted = ({"releases", "commitments"} if operation == "release" else
+                             {"denied", "kit", "locations", "kind", "commitments"}
+                             if operation == "change" else set())
                 if not differences <= permitted or operation == "change" and not differences:
                     raise PublicationError("policy change requires its own appropriate review")
             self._check_historical_drafts(db, policy["denied"])
             if operation == "change" and self._needs_preflight(policy, previous):
                 self._preflight(policy, self._now(now))
-            if entry is not None:
+            if entry is not None and not companions:
                 git.verify(entry, "local")
             self._check_running()
             self._check_window(now, policy, expected_deadline)
@@ -883,7 +995,10 @@ class Publisher:
                                                  ci_project=ci.project, ci_commit=ci.commit,
                                                  successful_jobs=sorted(ci.successful_jobs),
                                                  ci_displayed="ci" in expected)
-            self._save(db, policy, raw, contents, deadline, _PENDING, entry, summary)
+                if "bolt_digest" in expected:
+                    summary["release_review"].update(bolt_digest=expected["bolt_digest"],
+                                                      signer=expected["signer"])
+            self._save(db, policy, raw, contents | companions, deadline, _PENDING, entry, summary)
         self._record_batch(revision, raw, expected)
 
     def release(self, approval: Approval, ci: CIResult, git, now, *, kit=None, locations=None):
@@ -929,8 +1044,7 @@ class Publisher:
             pass
         raise Indeterminate(f"write unconfirmed for {name}")
 
-    def _read_numbered(self, revision, raw):
-        names = self._names(revision, raw)
+    def _read_numbered(self, revision, names):
         try:
             return {name: self.numbered.reader.get(numbered_records.slot(revision) if name == TIMESTAMP else name)
                     for name in names}
@@ -946,7 +1060,7 @@ class Publisher:
         except (OSError, ValueError):
             raise RetryablePublication(f"anonymous read unavailable for {name}") from None
         if current is None:
-            guard(visible=name.endswith(".timestamp.json"))
+            guard(visible=name.endswith((".timestamp.json", ".bolt")))
             try:
                 self.numbered.writer.put(name, body)
             except (OSError, ValueError):
@@ -978,7 +1092,7 @@ class Publisher:
             raise PublicationError("published release lacks exact local promotion intent")
         return expected
 
-    def _stage_numbered_git(self, git, entry, revision, guard):
+    def _stage_numbered_git(self, git, entry, revision, guard, verification):
         state = self._git_state(git, entry)
         if state is None:
             guard()
@@ -991,9 +1105,9 @@ class Publisher:
             raise Indeterminate("release draft unconfirmed")
         if state == "published":
             self._promotion_intent(revision, entry)
-        git.verify(entry, "remote")
+        git.verify(entry, "remote", **verification)
 
-    def _promote_numbered_git(self, git, entry, revision, receipt, guard):
+    def _promote_numbered_git(self, git, entry, revision, receipt, guard, verification):
         state = self._git_state(git, entry)
         if state == "draft":
             guard()
@@ -1009,7 +1123,7 @@ class Publisher:
         if state != "published":
             raise Indeterminate("release promotion unconfirmed")
         self._promotion_intent(revision, entry)
-        git.verify(entry, "post")
+        git.verify(entry, "post", **verification)
 
     def resume(self, now, git=None, *, expected=None):
         with _serialized(self.path) as db:
@@ -1061,6 +1175,19 @@ class Publisher:
                 self._preflight(policy, guard())
                 guard()
             batch = self._batch(db, revision)
+            summary = c.decode(pending[5])
+            count = 0
+            if policy["kind"] == "policy-v3":
+                if summary["operation"] == "replacement":
+                    count = len(policy["commitments"])
+                elif summary["operation"] == "release":
+                    count = 1
+            refs = self._companions(policy, count)
+            self._check_companions(refs, batch)
+            timestamp = TIMESTAMP if self.numbered is None else numbered_records.slot(revision)
+            logical_names = self._names(revision, raw) | refs.keys()
+            if set(batch) != (logical_names - {TIMESTAMP}) | {timestamp}:
+                raise Indeterminate("reserved batch has missing or unexpected objects")
             if self.numbered is not None and self.numbered.preserve is not None:
                 self.numbered.preserve(revision, raw, batch.copy(), pending[5], git, entry_bytes)
                 guard()
@@ -1068,13 +1195,20 @@ class Publisher:
                 if git is None:
                     raise PublicationError("release reconciliation requires its Git adapter")
                 entry = records.decode(entry_bytes)
-                git.verify(entry, "local")
+                verification = {}
+                if refs:
+                    raw_companion = batch[records.companion_name(policy["commitments"][-1])]
+                    digest = git.verify_companion(self.profile, entry, raw_companion)
+                    if summary["operation"] == "release":
+                        c.require(digest == summary["release_review"]["bolt_digest"],
+                                  "companion differs from reviewed expectation")
+                    verification["bolt_digest"] = digest
+                git.verify(entry, "local", **verification)
                 if self.numbered is None:
                     git.draft(entry)
                     git.verify(entry, "remote")
                 else:
-                    self._stage_numbered_git(git, entry, revision, guard)
-            timestamp = TIMESTAMP if self.numbered is None else numbered_records.slot(revision)
+                    self._stage_numbered_git(git, entry, revision, guard, verification)
             predecessor = (None if prior is None or self.numbered is not None
                            else self._batch(db, prior[0])[TIMESTAMP])
             names = sorted(name for name in batch if name != timestamp) + [timestamp]
@@ -1090,14 +1224,15 @@ class Publisher:
                 else:
                     self._write_numbered(name, batch[name], guard)
             public = (self.store.read_metadata() if self.numbered is None else
-                      numbered_records.batch(revision, self._read_numbered(revision, raw)))
+                      numbered_records.batch(revision,
+                                             self._read_numbered(revision, logical_names)))
             for name in names:
                 if self.numbered is not None and public.get(name) is None:
                     raise RetryablePublication("published batch failed anonymous readback")
                 if public.get(name) != batch[name]:
                     raise Indeterminate("published batch failed anonymous readback")
             issued = guard()
-            request = self.gate.issue(issued)
+            request = self.gate.issue(issued, companions=count) if count else self.gate.issue(issued)
             try:
                 reply = self.observe(request, issued)
             except (OSError, ValueError):
@@ -1125,7 +1260,7 @@ class Publisher:
                     git.publish(entry)
                     git.verify(entry, "post")
                 else:
-                    self._promote_numbered_git(git, entry, revision, receipt, guard)
+                    self._promote_numbered_git(git, entry, revision, receipt, guard, verification)
             guard(visible=True)
             before = self._fingerprint(db) if self.numbered is not None else None
             db.execute("UPDATE decisions SET status=?, observation=? WHERE revision=?",

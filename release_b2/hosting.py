@@ -13,7 +13,7 @@ import stat
 import subprocess
 import tempfile
 
-from release_lab import contract, gitpath, journal, reader_cli
+from release_lab import bolt, contract, gitpath, journal, reader_cli
 from release_lab.publisher import CIResult, Indeterminate, PublicationError, _serialized
 
 
@@ -73,6 +73,8 @@ class GitHubRelease:
     notes: str
     guard: Callable[[], object]
     signing_key: Path | None = None
+    bolt_tool: Path | None = None
+    bolt_sha384: str | None = None
 
     def __post_init__(self):
         _require(isinstance(self.repository, str)
@@ -87,6 +89,8 @@ class GitHubRelease:
         paths = (self.signing_repo, self.ssh, self.gh, self.state)
         if self.signing_key is not None:
             paths += (self.signing_key,)
+        if self.bolt_tool is not None:
+            paths += (self.bolt_tool,)
         _require(all(isinstance(path, Path) and path.is_absolute() for path in paths),
                  "absolute release input paths required")
         _private_directory(self.state.parent)
@@ -242,15 +246,56 @@ class GitHubRelease:
         _require(re.fullmatch(rb"[0-9a-f]{40}\n", raw), "ambiguous local release tag")
         return raw[:-1].decode("ascii")
 
-    def _verified_checkout(self, repo, entry, destination):
+    def _measured_bolt(self):
+        _require(self.bolt_tool is not None and isinstance(self.bolt_sha384, str)
+                 and re.fullmatch(r"[0-9a-f]{96}", self.bolt_sha384),
+                 "independently measured operator Bolt required")
         try:
-            gitpath.checkout(repo, destination, self.project, entry, self.ssh)
+            with gitpath._read_file(self.bolt_tool) as stream:
+                raw = stream.read(32 * 2**20 + 1)
+        except (OSError, gitpath.GitRejected):
+            raise PublicationError("operator Bolt executable unavailable") from None
+        _require(0 < len(raw) <= 32 * 2**20 and sha384(raw).hexdigest() == self.bolt_sha384,
+                 "operator Bolt measurement differs")
+        return raw
+
+    def bolt_expectation(self):
+        with tempfile.TemporaryDirectory(dir=self.state.parent) as tmp:
+            tool = self._copy_bolt(Path(tmp))
+            return bolt.expectation(self.signing_repo, self.commit, tool)
+
+    def _copy_bolt(self, folder):
+        tool = folder / "git-bolt"
+        tool.write_bytes(self._measured_bolt())
+        tool.chmod(0o500)
+        return tool
+
+    def sign_companion(self, profile, entry, digest):
+        with _serialized(self._lock):
+            self._exact(entry)
+            _require(self.signing_key is not None, "attended release signing key required")
+            self.guard()
+            return bolt.sign(profile, entry, digest, self.ssh, self.signing_key)
+
+    def verify_companion(self, profile, entry, raw):
+        self._exact(entry)
+        return bolt.verify(profile, entry, raw, self.ssh)
+
+    def _verified_checkout(self, repo, entry, destination, bolt_digest=None):
+        try:
+            if bolt_digest is None:
+                gitpath.checkout(repo, destination, self.project, entry, self.ssh)
+            else:
+                tool = self._copy_bolt(destination.parent)
+                gitpath.checkout(repo, destination, self.project, entry, self.ssh,
+                                 bolt_check=lambda work, commit: bolt.check(work, commit,
+                                                                           bolt_digest, tool))
         except gitpath.GitRejected as error:
             raise PublicationError(f"Git release verification failed: {error}") from None
 
-    def _verify_local(self, entry):
+    def _verify_local(self, entry, bolt_digest=None):
         with tempfile.TemporaryDirectory(dir=self.state.parent) as tmp:
-            self._verified_checkout(self.signing_repo, entry, Path(tmp) / "checkout")
+            self._verified_checkout(self.signing_repo, entry, Path(tmp) / "checkout", bolt_digest)
 
     def bind_replacement(self, entry):
         """A verified recovery link supplies an already signed, unpublished tag."""
@@ -414,11 +459,11 @@ class GitHubRelease:
             if self._inspect(entry, record) != "published":
                 raise Indeterminate("GitHub release promotion unconfirmed")
 
-    def verify(self, entry, phase):
+    def verify(self, entry, phase, *, bolt_digest=None):
         with _serialized(self._lock):
             record = self._exact(entry)
             if phase == "local":
-                self._verify_local(entry)
+                self._verify_local(entry, bolt_digest)
                 return
             _require(phase in ("remote", "post"), "invalid release verification phase")
             state = self._inspect(entry, record)
@@ -431,4 +476,4 @@ class GitHubRelease:
                     reader_cli._fetch(repo, self._origin, self.version)
                 except ValueError:
                     raise Indeterminate("could not freshly fetch the GitHub release tag") from None
-                self._verified_checkout(repo, entry, Path(tmp) / "checkout")
+                self._verified_checkout(repo, entry, Path(tmp) / "checkout", bolt_digest)
