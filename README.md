@@ -442,3 +442,6 @@ See the [branding guide](BRANDING.md) for artwork and suggested visual style.
 
 I’ve got stickers! [Email me](mailto:joehall@gmail.com) a postal address I can
 send a letter to for cheap, and I’ll send you two dark stickers and two light ones.
+
+<img src="assets/branding/sticker-light.jpg" width="138" alt="Light check_tor sticker with a navy onion and checkmark">
+<img src="assets/branding/sticker-dark.jpg" width="138" alt="Dark check_tor sticker with a mint onion and checkmark">
