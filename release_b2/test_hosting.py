@@ -1,6 +1,7 @@
 """Exercise GitHub release operations with disposable Git and a fake remote API."""
 
 from dataclasses import replace
+from hashlib import sha384
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from release_b2 import hosting
-from release_lab import gitpath
+from release_lab import gitpath, records
 from release_lab.publisher import Indeterminate, PublicationError
 
 
@@ -262,3 +263,25 @@ class HostingTest(GitHubFixture):
         with self.assertRaisesRegex(PublicationError, "disappeared"):
             git.draft(entry)
         self.assertEqual(self.calls.count(("POST", "/releases")), 1)
+
+    def test_measured_bolt_companion_survives_fresh_hosting_retrieval(self):
+        tool = os.getenv("LAB_GIT_BOLT")
+        if not tool:
+            self.skipTest("LAB_GIT_BOLT must point to the reviewed Bolt helper")
+        base = self.adapter(real_git=True)
+        path = Path(tool)
+        git = replace(base, bolt_tool=path, bolt_sha384=sha384(path.read_bytes()).hexdigest())
+        with self.assertRaisesRegex(PublicationError, "measurement differs"):
+            replace(git, bolt_sha384="0" * 96).bolt_expectation()
+        expectation = git.bolt_expectation()
+        profile = records.Authority(project=git.project, signers=[git.signer]).profile
+        profile["git_origin"] = git._origin.removesuffix(".git")
+        entry = git.sign(self.commit)
+        companion = git.sign_companion(profile, entry, expectation)
+        self.assertEqual(git.verify_companion(profile, entry, companion), expectation)
+        git.verify(entry, "local", bolt_digest=expectation)
+        git.draft(entry)
+        git.verify(entry, "remote", bolt_digest=expectation)
+        git.publish(entry)
+        git.verify(entry, "post", bolt_digest=expectation)
+        self.assertEqual(self.fetches, 2)
