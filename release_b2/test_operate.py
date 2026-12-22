@@ -138,6 +138,30 @@ class OperatorFixture(test_hosting.GitHubFixture):
 
 
 class Operations(OperatorFixture):
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT"), "requires measured Bolt")
+    def test_attended_activation_and_history_release(self):
+        from release_lab import bolt_rehearsal
+
+        first = self.initial_release()
+        g = self.g
+        self.now += 120
+        g.initial, locations = bolt_rehearsal.stage_history(g, first, g.plan)
+        self.site = replace(self.site, coverage=g.coverage, bolt_sha384=os.environ["LAB_BOLT_SHA384"])
+        activated = self.controller().change(activate=True, kit=g.initial, locations=locations)
+        self.assertEqual(activated["commitments"], [])
+        self.version, self.release = "v2.0.0", None
+        self.now += 120
+        policy = self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2,
+                                            **self.options, bolt_tool=Path(os.environ["LAB_GIT_BOLT"]))
+        name = r.companion_name(policy["commitments"][0])
+        saved = c.decode((self.root / "continuity.reservation-3.json").read_bytes())
+        self.assertEqual(bytes.fromhex(saved["objects"][name]), (g.public / name).read_bytes())
+        self.assertIn("bolt_digest", self.output.getvalue())
+        self.assertFalse(self.release["draft"])
+        self.now += 7 * 86400
+        self.assertEqual(self.controller().renew()["commitments"], policy["commitments"])
+        self.assertEqual(self.prompt.call_count, 4)
+
     def test_attended(self):
         g = self.g
         self.loss = "create"

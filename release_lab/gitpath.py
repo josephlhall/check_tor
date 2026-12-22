@@ -55,7 +55,7 @@ def _entry(project, entry):
              "authorized key must be a hybrid SSH public key")
 
 
-def _command(program, args, cwd, home, *, data=None, action=None):
+def _command(program, args, cwd, home, *, data=None, action=None, timeout=30):
     _require(Path(program).is_absolute(), "an absolute trusted tool path is required")
     env = {
         "HOME": str(home),
@@ -73,7 +73,7 @@ def _command(program, args, cwd, home, *, data=None, action=None):
     try:
         result = subprocess.run(
             [str(program), *map(str, args)], cwd=cwd, env=env,
-            input=data, capture_output=True, timeout=30, check=False,
+            input=data, capture_output=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise GitRejected("could not run trusted tool") from error

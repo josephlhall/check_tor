@@ -44,7 +44,7 @@ def _configure(site):
     site.restart()
 
 
-def _activate(site, first, plan, now):
+def stage_history(site, first, plan):
     site.coverage = tuple(r.H(c.encode(row)) for row in first["releases"])
     site.activation = 2
     path = site.root / "coverage.json"
@@ -66,7 +66,12 @@ def _activate(site, first, plan, now):
     journal.save(config / "installed.json", dict(
         grant=c.decode(grant), measurement=watch.measurement(config / "verifier"),
         application=watch.service_measurement()))
-    return _change(site, now, kit=c.decode(grant), locations=site.stage(2, raw), activate=True)
+    return c.decode(grant), site.stage(2, raw)
+
+
+def _activate(site, first, plan, now):
+    grant, locations = stage_history(site, first, plan)
+    return _change(site, now, kit=grant, locations=locations, activate=True)
 
 
 def _migrate(site, now):

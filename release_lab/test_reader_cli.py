@@ -93,6 +93,56 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
             self.assertEqual(exit_code.exception.code, 2)
             run.assert_not_called()
 
+    @unittest.skipUnless(os.environ.get("LAB_KIT_INPUTS") and os.environ.get("LAB_GIT_BOLT"),
+                         "requires measured Bolt and kit inputs")
+    def test_history_command_with_measured_kit_and_ordinary_state(self):
+        from . import bolt_rehearsal, integrated
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        plan = kits.read_plan(os.environ["LAB_KIT_INPUTS"])
+        now = int(time.time()) - 600
+        with patch.object(r, "START", now):
+            site = integrated.Generation(folder, "quince", 1, plan, now)
+            first = site.release()
+        (folder / ".release-rehearsal").mkdir(mode=0o700)
+        bolt_rehearsal._introduce(site, first, ".release-rehearsal")
+        activated = bolt_rehearsal._activate(site, first, plan, now + 60)
+        pins = site.checkpoint(activated)
+        intro = installed_reader.PublicIntroduction(
+            2, 2, pins.archive_sha384, pins.url, pins.checker_sha384)
+        trust = site.reader().authority.trust
+        raw = (site.public / ("kit-" + site.owner.kit_id(2))).read_bytes()
+        verified = kits.verify_archive(
+            raw, site.reference.profile, site.anchor, c.encode(activated["kit"]),
+            kits.Introduction("quince", site.platform, trust.profile_sha384, pins.archive_sha384, 2))
+        app = folder / "reader.pyz"
+        reader_cli.build(app, verified, trust, intro, rehearsal=True)
+        with zipfile.ZipFile(app) as archive:
+            self.assertTrue({"ssh", "git-bolt"}.isdisjoint(archive.namelist()))
+        policy = bolt_rehearsal._release(site, "v2.0.0", now + 120)
+        fixture = folder / "rehearsal-site"
+        shutil.copytree(site.public, fixture / "public")
+        shutil.copytree(site.git.remote, fixture / "repository")
+
+        def run(*args):
+            return subprocess.run([sys.executable, "-ISB", app, *args], cwd=folder,
+                                  env=dict(HOME=str(folder), PATH="/usr/bin:/bin",
+                                           LAB_GIT_BOLT="/does-not-exist"),
+                                  capture_output=True, text=True, timeout=120)
+
+        upgraded = run("upgrade")
+        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+        self.assertIn("revision 2", upgraded.stdout)
+        result = run("verify", "v2.0.0", folder / "history")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "TEST ONLY HISTORY quince v2.0.0 " + site.git.commit)
+        name = r.companion_name(policy["commitments"][0])
+        (fixture / "public" / name).unlink()
+        blocked = run("verify", "v2.0.0", folder / "missing")
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("missing or changed release companion", blocked.stderr)
+        self.assertFalse((folder / "missing").exists())
+
     def test_exact_git_request(self):
         with patch.object(subprocess, "run") as call:
             reader_cli._fetch(Path("/tmp"), "https://git.example.org/source", "v1.0.0")

@@ -249,7 +249,8 @@ def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path
     destination = Path(destination).absolute()
     with tempfile.TemporaryDirectory(prefix=".release-decision-", dir=destination.parent) as scratch:
         private = Path(scratch) / "checkout"
-        gitpath.checkout(repo, private, project, entry, ssh, bolt_check=bolt_check)
+        checks = {} if bolt_check is None else {"bolt_check": bolt_check}
+        gitpath.checkout(repo, private, project, entry, ssh, **checks)
         with guard():
             c.require(not os.path.lexists(destination), "checkout destination already exists")
             private.rename(destination)

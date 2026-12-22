@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import contract as c
-from . import bolt, gitpath, journal
+from . import bolt, gitpath, journal, records
 from .publisher import PublicationError, _serialized
 
 
@@ -23,7 +23,7 @@ class LocalGitRelease:
 
     @property
     def hosting_pin(self):
-        return bolt.records.H(c.encode(dict(project=self.project, version=self.version)))
+        return records.H(c.encode(dict(project=self.project, version=self.version)))
 
     def bolt_expectation(self):
         return bolt.expectation(self.repo, self.commit, self.tool)

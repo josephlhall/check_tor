@@ -64,7 +64,7 @@ def sign(profile, entry, digest, ssh, signing_key):
         with tempfile.TemporaryDirectory(prefix="release-bolt-sign-") as tmp:
             home = Path(tmp)
             armor = g._command(ssh, ["-Y", "sign", "-f", key, "-n", _NAMESPACE],
-                               home, home, data=c.encode(body))
+                               home, home, data=c.encode(body), timeout=300)
             c.require(armor.startswith(g._BEGIN) and armor.endswith(g._END),
                       "invalid companion signature armor")
             encoded = armor[len(g._BEGIN):-len(g._END)].replace(b"\n", b"").decode("ascii")
