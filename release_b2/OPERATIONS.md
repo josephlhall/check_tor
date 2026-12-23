@@ -33,6 +33,11 @@ the named values from the independently maintained site record and interactive
 credential custody. Never put credentials in command arguments, history, logs
 or the repository. Keep exception reporting free of locals and HTTP payloads.
 
+Treat approval transcripts, terminal screenshots, diagnostic output and
+recovery records as private. They can contain local paths, unpublished release
+notes and operational identifiers even when no password is visible. Prepare
+a separate sanitized summary for public issues and pull requests.
+
 ```python
 from release_b2 import operate
 from release_lab import contract, publication, records
@@ -115,8 +120,11 @@ through restarts, renewals, denials and generation changes.
 
 Verify the exact candidate suite and release notes separately. Prepare a
 private bare SHA-1 Git repository with the reviewed commit, trusted local
-Git configuration, tagger name and email, and no pre-existing tag. Review the
-absolute paths of GitHub CLI, hybrid-capable ssh-keygen and the dedicated
+Git configuration, tagger name and email, and no pre-existing tag. Before
+signing, confirm that the tagger name and email address are suitable for
+permanent public disclosure. Git embeds both in the annotated tag.
+
+Review the absolute paths of GitHub CLI, hybrid-capable ssh-keygen and the dedicated
 passphrase-protected tag key. Verify the CLI's interactive account can see
 drafts, push the tag and create and update releases, including applicable
 workflow permissions. Recording a successful job requires a push on main

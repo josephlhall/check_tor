@@ -151,7 +151,9 @@ file IDs in memory. It has no provider credentials or live storage adapter.
 A timestamp already in flight may become visible while local confirmation
 remains pending. A withdrawal after the last read may arrive too late to
 prevent confirmation. A withdrawal that left no surviving evidence, or a
-joint rollback of local and private history, can go undetected. The private
-store shares its administrator with the mirror in the proposed deployment.
+joint rollback of local and private history, can go undetected. When the
+private store and public mirror share administrative control, an administrator
+may suppress evidence in both places. Account for that common failure mode
+when evaluating recovery arrangements.
 The checks assume a single writer and provide neither exclusive reservation
 nor atomic ordering with an external emergency.
