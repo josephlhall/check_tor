@@ -1,12 +1,20 @@
-# What would Git Bolt add to Release Witness?
+# Git Bolt source-commitment study (historical)
 
 [Study #93](https://github.com/josephlhall/check_tor/issues/93) · 21 December 2026 · [check_tor v1.12.0](https://github.com/josephlhall/check_tor/releases/tag/v1.12.0)
 
-**Maintainer decision.** Plan a future Release Witness feature that publishes a separately authenticated Git Bolt commitment for a release’s source and history. Keep the existing hybrid tag, SemVer name and independent release approval unchanged. The separate record lets readers check the history leading to the released files while preserving compatibility with the existing tag reader.
+**Historical decision.** On 21 December 2026, this study compared a SHA-256
+snapshot of tracked files with a Git Bolt 5.1.0 digest of the history leading
+to v1.12.0. It led to the separately authenticated companion design now
+specified in [BOLT.md](BOLT.md). Git Bolt 6.0 introduced the current `b31`
+format and 6.1.0 added checkout comparison. The study did not add a commitment
+to `v1.12.0`, and its measurements are not a current reader result.
 
 The evaluation recommended deferring adoption until the project needed ancestry verification. The maintainer chose to pursue that capability in [#93](https://github.com/josephlhall/check_tor/issues/93). A source snapshot alone cannot distinguish different histories that produce identical files. Git Bolt worked on the unstamped GitHub merge without hooks or history changes.
 
-**v1.12.0 has no signed Bolt or snapshot commitment.** The values below are retrospective measurements. For installation, follow the [reader guide](../VERIFYING.md).
+**v1.12.0 has no signed Bolt or snapshot commitment.** The values below are
+retrospective measurements. Git Bolt 6.1.0 and strict checkout qualification
+are documented separately in [BOLT.md](BOLT.md) and [KITS.md](KITS.md). For
+installation, follow the [reader guide](../VERIFYING.md).
 
 ## What changes for a reader?
 

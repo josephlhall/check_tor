@@ -78,5 +78,6 @@ python -B -m unittest release_b2.test_history
 ```
 
 The tests replace HTTPS connections and exercise the publisher's release,
-renewal and restart paths. Live testing requires separate approval. Measure
-the cost of the full comparison with realistic history before commissioning.
+renewal and restart paths. Live testing requires separate approval. For a new
+or materially changed deployment, measure the full comparison with realistic
+history before authorizing that deployment.

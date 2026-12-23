@@ -1,11 +1,30 @@
 # Installed reader
 
-The [reader command](reader_cli.py) combines first enrollment and
-verification of a selected version. The [history transition](BOLT.md)
-requires a new independently authenticated controller before activation.
-The [user procedure](../README.md#verify-a-release-before-running-it)
-assumes a current independent installation page. The lab exercises the same
-controller with disposable inputs.
+Start with the [user guide](../VERIFYING.md) and confirm the independent
+[installation address](https://verify.josephhall.org/check_tor/) outside GitHub.
+
+The [reader command](reader_cli.py) combines first enrollment, authenticated
+kit upgrades and verification of a selected version. The installed model
+supports both ordinary legacy releases and history-covered releases described
+in [BOLT.md](BOLT.md). A reader still needs an independently authenticated
+controller and current independent installation page; this document describes
+the implementation and synthetic exercises, not a public command sequence.
+
+The **controller** is the separately authenticated application a person first
+downloads. The **kit** is the signed, measured archive it authenticates. The
+**installed checker** is the selected code the controller runs from that kit.
+**Reader state** retains policy, incident and kit knowledge between operations.
+The sequence is: authenticate the controller from an independent introduction,
+authenticate the kit, then verify a selected release in a new checkout. The
+bootstrap enforces interpreter requirements before normal argument handling;
+the installed checker performs the final incident and deadline checks.
+
+| Operation | Purpose | Does not do |
+| --- | --- | --- |
+| `first` | Enrolls once, then attempts the selected checkout. An enrolled reader retains its history even if the fetch fails. | Replace an existing enrollment or guarantee a successful checkout. |
+| `upgrade` | Authenticates and selects an authorized measured kit. | Replace the downloaded controller, clear a withdrawal or verify a checkout. |
+| `verify` | Checks one selected release in a new detached checkout. | Run the checkout or decide it is the newest safe version. |
+| supervised recovery | Reconstructs known-loss or disputed state from an independent checkpoint. | Act as public first use or discard retained denials. |
 
 ## Prepare the independent introduction
 
@@ -24,7 +43,7 @@ sha384 = build("reader.pyz", verified, trust, introduction)
 This produces one Python application per platform and Python minor version.
 It contains the bootstrap controller, dependencies, profile, root and pins.
 Both SSH and, for history-capable kits, Git Bolt come from the selected
-authenticated kit. For v3 set `Trust.coverage` to the independent tuple of
+authenticated kit. For a history-capable generation set `Trust.coverage` to the independent tuple of
 legacy hashes, `Trust.activation` to the first mandatory revision in this
 generation, and the introduction to the current revision, kit and exact pins.
 The builder embeds the introduction for upgrades too. For a v3 replacement
@@ -56,7 +75,7 @@ same locks and incident checks. At the introduced kit revision the
 controller checks the measured checker fingerprint before selection,
 including on restart. A mismatch stops the upgrade. Verify the controller
 against the independent page and preserve the existing reader state.
-The old child cannot interpret v3. Subsequent
+An older child cannot interpret the history-capable policy. Subsequent
 upgrades use the authenticated installed checker. The command reports the
 active kit revision without
 fetching a Git tag or replacing the controller. Repeat `verify` for the release.
@@ -94,8 +113,10 @@ change or the starting revision falls too far behind bounded discovery.
 
 The controller freezes the observed policy and deadline for this attempt.
 The installed child checks them again and rechecks policy and incidents
-before activation. Finish within ten minutes and before the earliest signed
-deadline. No operator reply or independent current policy is required.
+before it delivers a checkout. Complete enrollment within ten minutes and before
+the earliest signed deadline. An interrupted enrollment may leave a slot
+that requires recovery. A later checkout failure after `Enrolled` calls for
+returning-reader instructions with the same state. No operator reply or independent current policy is required.
 A missing successor can conceal a newer denial. Given an accurate clock,
 intact signing authority and no further approvals, an old authorization
 can be accepted for at most 216 hours from approval. This limit does not

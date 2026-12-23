@@ -383,6 +383,9 @@ class Reader:
                 require(release is not None, "unapproved version")
                 ref = None
                 if policy["kind"] == "policy-v3":
+                    # check_coverage authenticated the legacy prefix and required
+                    # one reference for every later release. Only a negative
+                    # index exempts a release, never a missing companion.
                     index = policy["releases"].index(release) - len(self.coverage)
                     if index >= 0:
                         ref = policy["commitments"][index]

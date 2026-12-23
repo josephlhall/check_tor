@@ -151,6 +151,8 @@ def read_companion(get, ref):
 def check_coverage(policy, coverage):
     """Only independently frozen tuple hashes can exempt a release from Bolt."""
     v3 = policy["kind"] == "policy-v3"
+    # None means the reader lacks independent pins. An empty tuple is
+    # different: it requires companions from the very first release.
     if coverage is None:
         c.require(not v3, "independent coverage pins required")
         return

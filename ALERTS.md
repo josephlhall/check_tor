@@ -4,6 +4,13 @@ When you get a message such as “The check G1 Renewal is DOWN,” open the chec
 
 Pause new approvals and publication while you investigate. **If Withdrawal is down, check it first.**
 
+| Alert | Check first | Why an UP message is insufficient by itself |
+| --- | --- | --- |
+| G1 Withdrawal | Saved incidents, the Stop notice and both validating DNS responses | A quiet endpoint cannot undo a remembered incident. |
+| G1 Renewal | Actual approval time, Tuesday window and earliest signed expiry | Check the specific signed decision and deadline. |
+| G1 Observation | Latest scheduled run, observer clock, service and connectivity | A completed check can still lack a valid approval. |
+| G1 Pending | Local operation, journal, continuity record, claim and reservation | An empty local queue does not establish external delivery. |
+
 - [G1 Withdrawal](#g1-withdrawal-is-down) — Is there an emergency hold or a signed order to stop?
 - [G1 Renewal](#g1-renewal-is-down) — Is approval overdue or about to expire?
 - [G1 Observation](#g1-observation-is-down) — Is the observer running and keeping time?
@@ -11,11 +18,13 @@ Pause new approvals and publication while you investigate. **If Withdrawal is do
 
 ## Who sends these reports?
 
-[Release Witness](VERIFYING.md#the-philosophy-behind-release-witness) is the software signing system for `check_tor`. These alerts go to the maintainer even when nobody is running a Tor scan. **G1** identifies the first generation of signing keys and release rules, which can cover many versions of the scanner.
+[Release Witness](VERIFYING.md#why-i-built-release-witness) is the software signing system for `check_tor`. These alerts go to the maintainer even when nobody is running a Tor scan. **G1** identifies the first generation of signing keys and release rules, which can cover many versions of the scanner.
 
-The **publisher** reports Pending as it tracks the maintainer’s decisions through publication. The other three reports come from the **observer**, a separate computer that checks the published approvals and watches for withdrawals from another network.
+The **publisher** reports Pending as it tracks the maintainer’s decisions through publication. The other three reports come from the **observer**, a separate computer that checks the published approvals and watches for withdrawals from another network. The observer is operated by the same maintainer. Its network path supplies an additional public view, not a second approval authority.
 
 Healthchecks sends both the email and the Signal message, so a problem there can silence both channels. An **UP** message means a success report arrived. Reports can arrive out of order. Check the latest records on the sending computer before resuming work. Keep the logs and history, and never send a success ping by hand to clear an alert.
+
+For example, at 09:00, a last observation stamped 08:17 is 43 minutes old. That is an illustrative calculation, not an alert threshold. Check the expected interval, grace period and sender's latest run before deciding what happened.
 
 ## G1 Withdrawal is DOWN
 

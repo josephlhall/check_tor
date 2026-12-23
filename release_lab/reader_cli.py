@@ -20,15 +20,17 @@ from . import kits, records
 # the initial trust record. Native modules must be loaded from real files.
 _MAIN = br"""import os, re, sys, tempfile, zipfile
 from pathlib import Path
+def refuse(reason, hint):
+    sys.exit("REFUSED " + reason + "\n" + hint)
 if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
-    sys.exit("REFUSED run with -ISB")
+    refuse("run with -ISB", "Use the exact command and matching interpreter from the independently confirmed installation page. Keep the -ISB options.")
 os.umask(0o077)
 with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(sys.argv[0]) as z:
         expected = z.read("runtime").decode("ascii")
         actual = f"{sys.platform}-{os.uname().machine}-cp{sys.version_info.major}{sys.version_info.minor}"
         if actual != expected or sys.abiflags or sys.implementation.name != "cpython":
-            sys.exit("REFUSED unsupported kit runtime")
+            refuse("unsupported kit runtime", "Compare your Python build and processor architecture with the current independent installation page.")
         # Match kits._runtime before importing any native dependency.
         if sys.platform == "linux":
             try:
@@ -37,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 libc = None
             match = re.fullmatch(r"glibc (\d+)\.(\d+)", libc or "")
             if not match or tuple(map(int, match.groups())) < (2, 36):
-                sys.exit("REFUSED unsupported kit libc")
+                refuse("unsupported kit libc", "Compare your Linux glibc version with the current independent installation page.")
         z.extractall(tmp)
     sys.path.insert(0, str(Path(tmp) / "python"))
     from release_lab.reader_cli import main
@@ -101,6 +103,83 @@ def _fetch(folder, origin, version):
             raise ValueError("could not fetch the selected Git tag") from None
 
 
+def _progress(message):
+    """Give a person at a terminal accurate progress without changing automation output."""
+    if sys.stderr.isatty():
+        print(message, file=sys.stderr, flush=True)
+
+
+def _hint(error):
+    """Return recovery guidance only for conditions the reader has established."""
+    hints = {
+        "authenticated kit update required": (
+            "Check the current reader against the independent installation page. Keep your reader "
+            "history. Run upgrade, then retry verify with a new destination."),
+        "existing reader requires independent recovery": (
+            "If you recognize this enrollment and know it is intact, use the returning-reader "
+            "instructions. Otherwise preserve the history and get recovery help."),
+        "public enrollment expired": (
+            "Check the current independent instructions and the clock. Retry first only if you know "
+            "enrollment did not finish. If unsure, preserve the state and get help."),
+        "public enrollment selection mismatch": (
+            "Check the reader against the current independent instructions. Stop if the mismatch "
+            "persists or enrollment is uncertain."),
+        "could not fetch the selected Git tag": (
+            "No checkout was verified. Check the version and connection. If already enrolled, retry "
+            "verify with a new destination."),
+        "unsupported kit runtime": (
+            "Compare your Python build and processor architecture with the current independent "
+            "installation page."),
+        "unsupported kit libc": (
+            "Compare your Linux glibc version with the current independent installation page."),
+        "destination already exists": (
+            "Choose a destination that does not exist. Keep existing files and reader history."),
+        "checkout destination already exists": (
+            "Choose a destination that does not exist. Keep existing files and reader history."),
+        "keep checkouts outside reader state": (
+            "Choose a destination outside ~/.release-reader. Keep existing files and reader history."),
+        "private reader directory required": (
+            "Check the reader directory ownership and permissions. Preserve it and get help if its "
+            "state is unexpected."),
+        "invalid release version": (
+            "Use the exact release tag listed on the independently confirmed installation page."),
+        "approval window": (
+            "The approval is outside its allowed time window. Check your clock and stop until "
+            "approval can be confirmed."),
+        "unapproved version": (
+            "The available approval does not list this version. Check the exact release tag on "
+            "the confirmed installation page. Do not run the checkout."),
+        "withdrawn version": (
+            "The selected release is withdrawn. Do not run the checkout. An upgrade cannot clear a "
+            "withdrawal."),
+        "retired generation": (
+            "This generation is retired. Do not run the checkout or enroll again. Preserve the reader "
+            "history and get recovery help."),
+        "pending incident hold": (
+            "A hold is active. Do not run the checkout or treat an upgrade as clearance."),
+        "decision expired at handoff": (
+            "The approval expired before verification finished. Do not run the checkout."),
+    }
+    if error in hints:
+        return hints[error]
+    if error in {"independent recovery required", "prior incident requires independent recovery", "independent recovery checkpoint required",
+                 "independent recovery checker required"}:
+        return ("Preserve the reader history and contact the maintainer through a trusted channel. "
+                "Do not enroll again.")
+    if (error in {"required history verifier unavailable", "missing or changed release companion",
+                  "Bolt history digest mismatch", "companion signature did not verify",
+                  "companion differs from approved release", "tag differs from approval",
+                  "incomplete companion list", "invalid Bolt history result",
+                  "Bolt requires complete ancestry", "unsupported release gitlinks",
+                  "invalid local Git input or output"}
+            or error.endswith(" history verification")
+            or error.endswith(" checkout verification")
+            or error.endswith(" rejected -Y")):
+        return ("The required evidence did not verify. Do not run the checkout or substitute a weaker "
+                "result. Preserve the error and seek help.")
+    return None
+
+
 def run(root, args):
     config = c.decode((root / "introduction.json").read_bytes())
     pins = config["trust"]
@@ -126,19 +205,26 @@ def run(root, args):
                   "keep checkouts outside reader state")
     client = reader.InstalledReader(home, authority, fixture, platform)
     if args.action == "upgrade":
+        _progress("Updating the verification tools…")
         revision = client.upgrade(int(time.time()))
         print("TEST ONLY" if fixture else "KIT", trust.project, "revision", revision)
         return
     if args.action == "first":
         intro = reader.PublicIntroduction(**config["introduction"])
         client.enroll_public(intro, int(time.time()))
+        # Enrollment survives a failed fetch. Report it before the network
+        # request so a returning user knows to keep the same history.
         print("Enrolled. Use verify for subsequent checkouts.", flush=True)
+        _progress("Enrollment complete. Keep ~/.release-reader even if the checkout fails. "
+                  "Verification is still in progress.")
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         if fixture:
             repo = fixture / "repository"
         else:
+            _progress("Retrieving the signed release…")
             _fetch(repo, trust.git_origin, args.version)
+        _progress("Checking the selected release…")
         release = client.checkout(args.version, repo, args.destination, int(time.time()))
     label = "TEST ONLY" if fixture else "VERIFIED"
     if release.get("history") is True:
@@ -147,21 +233,27 @@ def run(root, args):
 
 
 def main(root):
-    parser = argparse.ArgumentParser(description="Verify a release into a new directory.")
+    parser = argparse.ArgumentParser(
+        description="Verify a selected release and create a new checkout without running it.",
+        epilog=("Check the reader's fingerprint before each use. Require a successful exit and the "
+               "full result shown for your version. Keep ~/.release-reader, even after a failed "
+               "checkout."))
     actions = parser.add_subparsers(dest="action", required=True)
-    for action, help_text in (("first", "Enroll once and verify a release."),
-                              ("verify", "Verify with existing reader history.")):
+    for action, help_text in (("first", "Enroll this computer once, then verify a release in a new directory."),
+                              ("verify", "Verify a release in a new directory using your saved reader history.")):
         command = actions.add_parser(action, help=help_text)
-        command.add_argument("version")
-        command.add_argument("destination", type=Path)
-    actions.add_parser("upgrade", help="Update the installed verifier kit without a checkout.")
+        command.add_argument("version", help="Release tag from the independently confirmed installation page.")
+        command.add_argument("destination", type=Path,
+                             help="A new directory outside ~/.release-reader that doesn't exist yet.")
+    actions.add_parser("upgrade", help="Update the verification tools, keeping your reader history. "
+                                       "No release is checked out.")
     try:
         run(root, parser.parse_args())
-    except (OSError, ValueError) as error:
-        hint = {
-            "authenticated kit update required": "Run upgrade with this history, then retry verify.",
-            "public enrollment expired": "Check the current independent instructions before retrying.",
-            "public enrollment selection mismatch": "Recheck the reader against the independent instructions.",
-            "could not fetch the selected Git tag": "Check the tag and connection, then retry verify.",
-        }.get(str(error))
+    except OSError:
+        # OS exceptions can contain a user name or an arbitrary local path.
+        # Keep those details out of the public CLI while retaining a stable refusal.
+        parser.exit(1, "REFUSED local reader operation failed\n"
+                    "A required local reader operation could not complete. Preserve the reader history and get help.\n")
+    except ValueError as error:
+        hint = _hint(str(error))
         parser.exit(1, f"REFUSED {error}\n" + (hint + "\n" if hint else ""))

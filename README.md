@@ -17,17 +17,40 @@ not affiliated with or endorsed by [The Tor Project](https://www.torproject.org/
 
 ## Verify a release before running it
 
-[How to verify a release](VERIFYING.md) · [Run your first scan](#run-your-first-scan)
+I maintain `check_tor` on my own. I’m using it to find out what it takes for a
+small open source project to sign releases with conventional and post-quantum
+cryptography, and for someone else to verify a release on a computer they
+already use.
 
-**Release Witness** is a software signing system that pairs a conventional signature (Ed25519) with a post-quantum one (ML-DSA-44). It checks both signatures and lets you confirm, independently of GitHub, that the maintainer still approves the exact source you’re about to run.
+**Release Witness** checks that I signed the version you chose and that the
+reader has a valid approval for it. Where a release requires Git history
+verification, it also checks the history leading to that release and compares
+the files you receive with the approved commit.
 
-You’ll find the verification tool and instructions at [verify.josephhall.org](https://verify.josephhall.org/check_tor/). The [verification guide](VERIFYING.md#before-you-download-anything) explains how to confirm that address outside GitHub before you trust the download.
+- [Verify a release](VERIFYING.md)
+- [Why I built Release Witness](VERIFYING.md#why-i-built-release-witness)
+- [How Release Witness works](RELEASE-WITNESS.md)
+- [Run your first scan](#run-your-first-scan)
+
+The verification tools are distributed separately. The reader supplies the
+hybrid-capable SSH tools it needs; a history-covered release also uses the
+measured Git Bolt tool in its kit. You can leave your system SSH installation
+alone.
 
 ## Run your first scan
 
 ### Install and start Tor
 
-If you used Release Witness, wait for the verification tool to print `VERIFIED` and exit successfully. Open a terminal in the scanner directory. You can run `./check_tor.zsh --help` without starting Tor. The scanner needs Zsh and curl on `PATH`, plus the standard utilities `awk`, `grep`, `head`, `cut`, `tr`, `wc`, and `mktemp`.
+If you used Release Witness, require a successful exit and compare the entire
+final line with the result for your version on the independently confirmed
+installation page. For v1.12.0 the line begins with `VERIFIED check-tor`. A
+release that requires history verification begins with `VERIFIED HISTORY
+check-tor`. Stop before running anything from the checkout if verification
+failed or the result differs.
+
+Open a terminal in the scanner directory. You can run `./check_tor.zsh --help`
+without starting Tor. The scanner needs Zsh and curl on `PATH`, plus the
+standard utilities `awk`, `grep`, `head`, `cut`, `tr`, `wc`, and `mktemp`.
 
 Install and start Tor on **macOS with Homebrew**.
 

@@ -1,5 +1,22 @@
 # Offline release authentication lab
 
+[Verify a release](../VERIFYING.md) · [Understand the design](../RELEASE-WITNESS.md) ·
+[Qualify a candidate](INTEGRATED.md#reproduce) · [Operate the deployment](../release_b2/OPERATIONS.md)
+
+## Status and documentation map
+
+This directory is the synthetic qualification and engineering record for
+Release Witness. It is not the public installation channel and it does not
+authorize a release. The public reader procedure is [VERIFYING.md](../VERIFYING.md)
+and the design overview is [How Release Witness works](../RELEASE-WITNESS.md).
+
+`v1.12.0` is a historical ordinary-verification release. Generation 1's
+policy-v3, Kit 2 and history-capable reader are deployed; the first production
+release requiring a companion remained pending at the December 23 evidence
+cutoff. None of that alters the meaning of the v1.12.0 result.
+Read [SOURCE-COMMITMENTS.md](SOURCE-COMMITMENTS.md) as a dated experiment and
+[BOLT.md](BOLT.md) as the current transition contract.
+
 The exercises here use synthetic releases and disposable authority. The reader,
 observer and [attended operator](../release_b2/OPERATIONS.md) reuse the checked
 records and decision logic. Keep exercise drivers out of live operations.
@@ -8,9 +25,11 @@ The scanner has no dependency on this code.
 The [reader command](INSTALLED-READER.md) uses synthetic sources in tests.
 Only the separately built public reader uses live HTTPS and Git for user
 verification. See the [reader guide](../VERIFYING.md) for covered releases.
-For release qualification follow the
-[integrated procedure](INTEGRATED.md#reproduce), including the separate
-adapter and operator tests. It requires independently measured kit inputs.
+To qualify a candidate, follow the [integrated procedure](INTEGRATED.md#reproduce),
+including the separate adapter and operator tests. To operate an already
+authorized deployment, use the [release guide](../RELEASING.md) and
+[attended operator runbook](../release_b2/OPERATIONS.md). Qualification
+requires independently measured kit inputs.
 
 The [source and history comparison](SOURCE-COMMITMENTS.md) evaluates
 Git Bolt and a SHA-256 snapshot against the v1.12.0 merge. That release
@@ -18,7 +37,7 @@ has neither commitment. The [history transition](BOLT.md) requires a
 separate signed Bolt companion for every subsequent covered release after
 activation. It keeps the existing tag and leaves the snapshot out.
 
-## Candidate 02
+## Candidate 02 (December 2026 synthetic exercise)
 
 For the two-project rehearsal in [#99](https://github.com/josephlhall/check_tor/issues/99),
 use the same trusted environment described below and run
@@ -139,7 +158,8 @@ of this proves administrative isolation, deployment security or availability.
   a current checkpoint outside the mirror. Keep genuine denials through the
   transition. A routine key rotation or clock change cannot restore permission.
 
-The next human gates are review of the implementation, independent bootstrap
-and provider qualification, rehearsal on the supported platforms and explicit
-production approval. No test here establishes that a B2 endpoint, DNS configuration,
-CI service, public clock, backup or recovery account satisfies those requirements.
+For a new or materially changed deployment, the next human gates are review of
+the implementation, independent bootstrap and provider qualification, rehearsal
+on the supported platforms and explicit production approval. No test here
+establishes that a B2 endpoint, DNS configuration, CI service, public clock,
+backup or recovery account satisfies those requirements.

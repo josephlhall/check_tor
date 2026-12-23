@@ -84,6 +84,8 @@ def verify(profile, entry, raw, ssh):
     body = record["body"]
     c.fields(body, "kind project git_origin version tag commit profile algorithm encoding digest")
     digest = body["digest"]
+    # Reconstruct the signed fields from the approved tag and trusted origin.
+    # A valid signature on a different release would otherwise be valid here too.
     c.require(body == _body(profile, entry, digest), "companion differs from approved release")
     armor = _signature(record["signature"])
     try:
@@ -139,6 +141,8 @@ def _history(repo, commit, tool, home, expected=None):
     # A successful checkout can include an empty, uninitialized submodule.
     # Its Git ID alone does not establish the contents of another repository.
     c.require(result["submodules"] is False, "unsupported release gitlinks")
+    # Only the initial measurement has no expectation. A repository stamp
+    # cannot stand in for comparison with the separately signed digest.
     c.require(result["compared"] == ([] if expected is None else ["--expect"])
               and result["stamp"] in ("none", "verified") and result["other_stamps"] == [],
               "ambiguous Bolt history result")
@@ -169,6 +173,8 @@ class Verifier:
 
     def files(self, work, commit, home):
         _commit(commit)
+        # Git can report a clean tree after converting line endings.
+        # Check materialized bytes against the same digest as the ancestry.
         g._command(self.tool, ["verify", "checkout", commit, "--no-shallow",
                                "--expect", "b3:" + self.digest], work, home,
                    data=b"", action="checkout verification")
