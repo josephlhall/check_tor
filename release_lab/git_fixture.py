@@ -62,11 +62,10 @@ class LocalGitRelease:
                 self.version, self.commit, self.signer):
             raise PublicationError("release identity differs from reviewed Git inputs")
         with tempfile.TemporaryDirectory(dir=self.remote.parent) as folder:
-            def check(work, commit):
-                bolt.check(work, commit, digest, self.tool)
+            check = bolt.Verifier(digest, self.tool) if digest is not None else None
 
             gitpath.checkout(repo, Path(folder) / "inspect", self.project, entry, self.ssh,
-                             bolt_check=check if digest is not None else None)
+                             bolt_check=check)
 
     @property
     def _lock(self):

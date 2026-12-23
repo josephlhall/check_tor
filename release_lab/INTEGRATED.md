@@ -52,7 +52,7 @@ temporary directory. Discard that rehearsal and restart with new identities.
 | Case | Expected outcome |
 | --- | --- |
 | B01 | The actual old checker accepts the original release and refuses v3. An independent floor blocks a hidden activation. A returning reader survives interrupted staging and selection. A fresh reader reports ordinary verification for the original release. |
-| B02 | A lost receipt leads to exact retry. A reader skipping activation goes directly to the capable kit and verifies history. |
+| B02 | A lost receipt leads to exact retry. A reader skipping activation goes directly to the capable kit and verifies history and the delivered files. |
 | B03 | A quiet renewal reuses the references. A later release with missing or substituted evidence leaves an intervening denial in force across restart and replay. |
 | B04 | An authenticated Stop prevents use. A signed replacement rehosts exact companions, retains a denial and permits another retained release through its new K1. |
 | I01 | A lost upload reply is reconciled. A fresh receipt precedes promotion. Public first use selects the exact signed checkout. |

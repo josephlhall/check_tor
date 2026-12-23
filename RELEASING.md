@@ -237,7 +237,9 @@ signature. For example, a rehearsal of `v1.12.0` uses
    components and the exact authorized signer. Compare the project, embedded
    version and direct commit target with the reviewed selection. Record the
    full tag object ID and full commit ID together.
-   Under policy-v3, review the Bolt commitment **before** creating the tag.
+   Under policy-v3, inspect the verified private checkout and review its
+   Bolt commitment **before** creating the tag. Require the same comparison
+   on the local tag and fresh retrieval of the draft and published release.
    After checking the tag, sign its separate history record once under the
    dedicated namespace using the same release key. Verify both signatures
    and recompute the reviewed expectation before reserving publication.

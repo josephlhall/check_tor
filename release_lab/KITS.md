@@ -80,13 +80,13 @@ particular capabilities.
 
 ### Build and independently qualify Git Bolt
 
-The disposable trial used [Git Bolt 5.1.0 source](https://github.com/servil-software-factory/git-bolt/tree/009f5d00581a726748447e27a5edd40b3703c170)
+The disposable trial used [Git Bolt 6.1.0 source](https://github.com/servil-software-factory/git-bolt/tree/a0e48ca07e2f36365f30993f47318be90508fc1b)
 and the [crates.io index](https://index.crates.io/gi/t-/git-bolt).
 Retain the following identifiers with reviewed inputs.
 
-- Git commit `009f5d00581a726748447e27a5edd40b3703c170`.
-- Registry version `5.1.0+b3-axsb5fpysv9bvxnpdp6c336bgcdjeh4gxhrv2vwksy1hggnf1n0g`.
-- Crate SHA-256 `4e4faf2a524e7c4523040e08cb2dfbac178d73e37643e97692f74e733292edcc`.
+- Git commit `a0e48ca07e2f36365f30993f47318be90508fc1b`.
+- Registry version `6.1.0+b3-0sw1zek7hkaekwrbybmd0cvm8nggrhe80b2zr7ydnhdmsw64njbh`.
+- Crate SHA-256 `5d338a44b0a19d746324aaf37c5bdde98eef018ff22847b880e99b5d9c66b75e`.
 
 Verify the full source revision, registry checksum and packaged VCS revision
 through independently authenticated channels. Compare the source tree,
@@ -102,14 +102,15 @@ path remapping. The trial used Rust 1.98.0, native Apple silicon with
 `CARGO_PROFILE_RELEASE_STRIP=none`, and a Debian 12 x86-64 build environment
 under emulation with the upstream release profile. Compare the binaries
 byte for byte on each platform. Check runtime linkage and exercise upstream
-vectors with `cargo nextest run --frozen --release --test conformance`.
-The trial used Nextest 0.9.152 and passed all nine tests on both platforms.
+vectors and checkout behavior with
+`cargo nextest run --frozen --release --test vectors --test checkout`.
+The trial used Nextest 0.9.152 and passed all 18 tests on both platforms.
 The toolchain and test runner are build inputs only.
 
 | Trial executable | SHA-384 of both builds |
 | --- | --- |
-| macOS arm64 | `8d1ad27f26a7b40c77ffac85044d74e5818a36c8dc35a0891d400a4a6c8a396570effed9473ce252402e30ce9532fbce` |
-| Linux x86-64 | `b7d489e17c3280c470fd6ad7ce542068ab36772fe479cd56516193d2d3db3d13d01bd5e75bf0de474c7a76f9e4235ec2` |
+| macOS arm64 | `b01d5474e5f271a590fd5b50cce65979d8dc7742c4f142ba133b822a99d560ccb5e21b11c24f6d68ca41398f2af3814d` |
+| Linux x86-64 | `c255a01ede79327f559515c77f666d1110248864467e8f54181d39e3ae4c7c6e05d51842d747c711c2dad8b57215080b` |
 
 These identify disposable trials. Establish new independent pins for any
 distribution. Run the [full qualification](INTEGRATED.md) with the measured

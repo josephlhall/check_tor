@@ -45,8 +45,11 @@ a different release's proof failed.
 
 Before creating the tag, review the full commit, version, signer, repository,
 CI run and attempt, successful jobs, title, notes, scope, deadline and Bolt
-commit digest. Compare the digest against the exact reviewed objects with
-the qualified tool. Ordinary unstamped commits and merges work. Keep the
+commit digest. Inspect the private detached checkout shown in the approval
+prompt. Before displaying it, the operator computes the commitment from
+isolated objects and checks the files against that exact commit. After
+confirmation it checks the same directory again before signing. A failure
+requires fresh review. Ordinary unstamped commits and merges work. Keep the
 annotation exactly as in [the release procedure](../RELEASING.md#sign-and-publish).
 
 After verifying the tag, sign the canonical body with the same dedicated
@@ -61,19 +64,29 @@ The signed body has these exact fields.
 | `kind` | `bolt-commitment-v1` |
 | `project`, `git_origin` | Exact project slug and pinned HTTPS repository |
 | `version`, `tag`, `commit` | Exact version, annotated tag ID and direct commit ID from the tuple |
-| `algorithm`, `profile`, `encoding` | `blake3`, `git-bolt-blake3-v3`, `crockford-base32` |
-| `digest` | Reviewed 256-bit commit digest in 52 lowercase Crockford Base32 characters, ending in `0` or `g` |
+| `algorithm`, `profile`, `encoding` | `blake3`, `b31`, `crockford-base32` |
+| `digest` | Reviewed 256-bit commit digest in 52 lowercase Crockford Base32 characters, ending in `1` or `h` |
 
 After policy freshness and incident checks, reject a denied version before
 requesting its companion. Authenticate the referenced bytes and hybrid
 signature. In the reader's private Git repository, verify the exact signed
 tag, then run the selected kit's executable with
-`verify history <commit> --no-shallow --json --expect <digest>`.
-Require success, the exact profile, commit and digest, unambiguous links,
-no unknown companion algorithms and complete ancestry to the roots. Reject
-gitlinks in the release tree. This procedure does not verify another
-repository's contents. A shallow boundary, missing object, unsupported
-verifier or wrong digest fails closed. Never retry without the expectation.
+`check <commit> --no-shallow --json --expect b3:<digest>`.
+Require the full commit ID, canonical b31 digests, explicit comparison,
+complete ancestry to the roots and no error. Accept an absent or verified
+stamp. Reject other stamps and any release tree with gitlinks, including
+uninitialized submodules. Never fall back to a tree digest, an older format
+or an unchecked checkout. Only the initial calculation omits `--expect`.
+
+After Git materializes the files, run the same measured executable with
+`verify checkout <commit> --no-shallow --expect b3:<digest>`. Require
+success on the actual directory, including at local verification and on
+fresh retrieval of the draft and published release. Compare paths, file
+bytes, executable bits and symlink targets without following links. Missing
+or extra entries, even ignored files, fail verification. The repository's
+own top-level Git metadata is separate. Keep hooks disabled. For example,
+`eol=crlf` in `.gitattributes` can add a carriage return while Git reports
+a clean checkout. Refuse that output even if the history matched.
 
 Only expose a clean detached checkout after final incident and deadline
 checks. The evidence binds the approved Git history. It says nothing about
@@ -145,17 +158,17 @@ missing companions by signing again.
 
 Each new release adds one hybrid signing operation, one immutable file
 and one policy reference. Local review and draft and published checks read
-the history. A reader fetches only the selected release's companion and
-checks the complete history offline. The Tuesday decision reuses all
+the history and compare the files on disk. A reader fetches only the
+selected release's companion and runs both checks offline. The Tuesday decision reuses all
 references and adds no Bolt invocation, signature, upload, prompt or job.
 The usual policy signatures, monitoring, incident channels and expiry rules
 still apply.
 
-One disposable Quince run used 5,643 bytes for a companion. A sizing trial
+A sizing trial
 with a real disposable hybrid key, synthetic IDs, one legacy row and 127
 signed companions used 275,318 bytes of policy, 537,081 bytes for the
 before/after change summary, 322,168 bytes for reader state and 275,510
-bytes for observer state. The 127 files totaled 716,807 bytes. A hex-encoded
+bytes for observer state. The 127 files totaled 714,902 bytes. A hex-encoded
 archive with the policy, summary and batch took about 3.7 MB before hosting
 evidence. Allow for that expansion when recovering an archive. These are
 sample sizes. They do not establish network timing for a large recovery.

@@ -134,8 +134,13 @@ Use the exact authorized public signer string, integer run ID and attempt,
 signed kit envelope as a dictionary and ordered platform/file-ID locations.
 For later releases with the same kit omit both kit arguments.
 After activation add `hosting["bolt_tool"] = approved_bolt_path` before
-calling `ctl.release` or resuming a release. Check the displayed Bolt
-commit digest against an independent calculation over the reviewed commit.
+calling `ctl.release` or resuming a release. At the approval prompt, inspect
+the files in `review_tree` without editing them or running code. Compare
+the displayed b31 commit digest against an independent calculation over
+the reviewed commit. The operator checks the files before the prompt and
+again after confirmation, then removes the temporary checkout. If either
+check fails, stop and resolve the difference before starting a fresh review.
+A reserved retry uses its original signed bytes and fresh checkouts.
 The hosting digest binds the repository ID, run, attempt, release details
 and notes. The attended session can prompt again to unlock the same key
 for the separate companion. Preserve the exact signed result. An uncertain

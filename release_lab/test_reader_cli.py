@@ -96,7 +96,7 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
     @unittest.skipUnless(os.environ.get("LAB_KIT_INPUTS") and os.environ.get("LAB_GIT_BOLT"),
                          "requires measured Bolt and kit inputs")
     def test_history_command_with_measured_kit_and_ordinary_state(self):
-        from . import bolt_rehearsal, integrated
+        from . import bolt, bolt_rehearsal, integrated
 
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         plan = kits.read_plan(os.environ["LAB_KIT_INPUTS"])
@@ -142,6 +142,20 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("missing or changed release companion", blocked.stderr)
         self.assertFalse((folder / "missing").exists())
+
+        # Construct an otherwise valid release that a conforming publisher
+        # would refuse. The independently installed child must refuse it too.
+        repo = site.git.repo
+        (repo / ".gitattributes").write_text("README.md text eol=crlf\n")
+        gitpath._git(repo, repo.parent, "add", ".gitattributes")
+        with patch.object(bolt.Verifier, "files", return_value=None):
+            bolt_rehearsal._release(site, "v3.0.0", now + 240)
+        shutil.copytree(site.public, fixture / "public", dirs_exist_ok=True)
+        shutil.copytree(site.git.remote, fixture / "repository", dirs_exist_ok=True)
+        refused = run("verify", "v3.0.0", folder / "converted")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("checkout verification", refused.stderr)
+        self.assertFalse((folder / "converted").exists())
 
     def test_exact_git_request(self):
         with patch.object(subprocess, "run") as call:

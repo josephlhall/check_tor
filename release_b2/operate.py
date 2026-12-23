@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -233,15 +234,24 @@ class Controller:
         review = p.Review(self.site.project, self.profile["generation"],
                           head["revision"] if head else 0, _now(), version, commit)
         deadline = tufpath.planned_deadline(self.root, _now())
-        git = self._github(version, commit, signer, run_id=run_id, attempt=attempt, **options)
-        ci = git.ci()
-        package = dict(kit=kit, locations=locations)
-        preview = self.pub.preview_release(review, deadline, ci=ci, git=git, **package)
-        self._until = preview["deadline"]
-        approved = _confirm(preview, signer=signer, repository=self.site.repository,
-                            run=run_id, attempt=attempt, title=options["title"], notes=options["notes"])
-        approval = p.Approval.confirm(review, preview, approved_at=approved)
-        c.require(git.ci() == ci, "CI changed after review")
+        # The private path is operator context only. Never journal it or depend
+        # on its continued existence when resuming an exact reservation.
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            tree = Path(tmp) / "review"
+            git = self._github(version, commit, signer, run_id=run_id, attempt=attempt,
+                               review_tree=tree, **options)
+            ci = git.ci()
+            package = dict(kit=kit, locations=locations)
+            preview = self.pub.preview_release(review, deadline, ci=ci, git=git, **package)
+            self._until = preview["deadline"]
+            context = {"review_tree": str(tree)} if "bolt_digest" in preview else {}
+            approved = _confirm(preview, signer=signer, repository=self.site.repository,
+                                run=run_id, attempt=attempt, title=options["title"],
+                                notes=options["notes"], **context)
+            approval = p.Approval.confirm(review, preview, approved_at=approved)
+            c.require(git.ci() == ci, "CI changed after review")
+            if "bolt_digest" in preview:
+                git.recheck_review(preview["bolt_digest"])
         return self.pub.release(approval, ci, git, _now(), **package)
 
     def resume_release(self, revision, policy_digest, version, commit, signer, **options):

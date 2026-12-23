@@ -205,13 +205,27 @@ def _prepare_inputs(private, project, entry, revocation):
     return allowed, ["-r", copied]
 
 
+def _materialize(work, commit_oid, home):
+    _git(work, home, "checkout", "--no-recurse-submodules", "--detach", commit_oid, "--")
+    _clean_detached(work, commit_oid, home)
+
+
+def _clean_detached(work, commit_oid, home):
+    _require(_git(work, home, "rev-parse", "--verify", "HEAD")
+             == commit_oid.encode("ascii") + b"\n", "checkout resolved a different commit")
+    _require((work / ".git" / "HEAD").read_text() == commit_oid + "\n",
+             "checkout must be detached")
+    _require(not _git(work, home, "status", "--porcelain=v1", "--untracked-files=all"),
+             "checkout is dirty")
+
+
 def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path, *,
              revocation: tuple[Path, str] | None = None, bolt_check=None) -> None:
     """Install the already authorized commit in a new destination after verification.
 
     If policy requires a KRL, supply its independently authenticated SHA-256.
-    A supplied Bolt check must raise on failure. It runs on the isolated objects
-    after the tag signature passes and before any checkout files are written.
+    For covered releases, check history after the tag signature passes and
+    compare the materialized files before they leave private staging.
     The destination parent and the SSH verifier must be trusted local inputs.
     """
     _entry(project, entry)
@@ -246,14 +260,10 @@ def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path
                 "-n", "git", "-s", signature, *revoke_args,
             ], work, private, data=signed)
             if bolt_check is not None:
-                bolt_check(work, commit_oid)
-            _git(work, private, "checkout", "--no-recurse-submodules", "--detach", commit_oid, "--")
-            _require(_git(work, private, "rev-parse", "--verify", "HEAD")
-                     == commit_oid.encode("ascii") + b"\n", "checkout resolved a different commit")
-            _require((work / ".git" / "HEAD").read_text() == commit_oid + "\n",
-                     "checkout must be detached")
-            _require(not _git(work, private, "status", "--porcelain=v1", "--untracked-files=all"),
-                     "checkout is dirty")
+                bolt_check.history(work, commit_oid, private)
+            _materialize(work, commit_oid, private)
+            if bolt_check is not None:
+                bolt_check.files(work, commit_oid, private)
             _require(not os.path.lexists(destination), "checkout destination already exists")
             work.rename(destination)
     except (OSError, TypeError) as error:

@@ -11,7 +11,7 @@ from .test_numbered_publication import Git, R2, Scenario
 from .test_replacement import reference
 
 
-DIGEST = "0" * 52
+DIGEST = "0" * 51 + "1"
 COMPANION = b"disposable companion fixture"
 
 

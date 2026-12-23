@@ -397,9 +397,7 @@ class Reader:
                                 "required history verifier unavailable")
                         raw = r.read_companion(source.companion, ref)
                         digest = bolt.verify(profile, release, raw, ssh)
-
-                        def check(work, commit):
-                            bolt.check(work, commit, digest, bolt_tool)
+                        check = bolt.Verifier(digest, bolt_tool)
 
                     incidents.checkout(repo, destination, self.project, release, ssh, final,
                                        bolt_check=check)

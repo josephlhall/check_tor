@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from release_b2 import hosting
-from release_lab import gitpath, records
+from release_lab import bolt, gitpath, records
 from release_lab.publisher import Indeterminate, PublicationError
 
 
@@ -279,9 +279,15 @@ class HostingTest(GitHubFixture):
         entry = git.sign(self.commit)
         companion = git.sign_companion(profile, entry, expectation)
         self.assertEqual(git.verify_companion(profile, entry, companion), expectation)
-        git.verify(entry, "local", bolt_digest=expectation)
-        git.draft(entry)
-        git.verify(entry, "remote", bolt_digest=expectation)
-        git.publish(entry)
-        git.verify(entry, "post", bolt_digest=expectation)
+        with patch.object(bolt.Verifier, "files", autospec=True,
+                          side_effect=bolt.Verifier.files) as files:
+            git.verify(entry, "local", bolt_digest=expectation)
+            git.draft(entry)
+            git.verify(entry, "remote", bolt_digest=expectation)
+            git.publish(entry)
+            git.verify(entry, "post", bolt_digest=expectation)
         self.assertEqual(self.fetches, 2)
+        self.assertEqual(files.call_count, 3)
+        self.assertEqual(len({call.args[1] for call in files.call_args_list}), 3)
+        for call in files.call_args_list:
+            self.assertEqual((call.args[0].digest, call.args[2]), (expectation, self.commit))

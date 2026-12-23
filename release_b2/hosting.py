@@ -75,6 +75,7 @@ class GitHubRelease:
     signing_key: Path | None = None
     bolt_tool: Path | None = None
     bolt_sha384: str | None = None
+    review_tree: Path | None = None
 
     def __post_init__(self):
         _require(isinstance(self.repository, str)
@@ -89,6 +90,8 @@ class GitHubRelease:
         paths = (self.signing_repo, self.ssh, self.gh, self.state)
         if self.signing_key is not None:
             paths += (self.signing_key,)
+        if self.review_tree is not None:
+            paths += (self.review_tree,)
         if self.bolt_tool is not None:
             paths += (self.bolt_tool,)
         _require(all(isinstance(path, Path) and path.is_absolute() for path in paths),
@@ -266,7 +269,16 @@ class GitHubRelease:
     def bolt_expectation(self):
         with tempfile.TemporaryDirectory(dir=self.state.parent) as tmp:
             tool = self._copy_bolt(Path(tmp))
-            return bolt.expectation(self.signing_repo, self.commit, tool)
+            return bolt.expectation(self.signing_repo, self.commit, tool, review_tree=self.review_tree)
+
+    def recheck_review(self, digest):
+        """Refuse changes made while the operator inspected the displayed checkout."""
+        _require(self.review_tree is not None, "missing private review checkout")
+        with tempfile.TemporaryDirectory(dir=self.state.parent) as tmp:
+            home = Path(tmp)
+            verifier = bolt.Verifier(digest, self._copy_bolt(home))
+            gitpath._clean_detached(self.review_tree, self.commit, home)
+            verifier.files(self.review_tree, self.commit, home)
 
     def _copy_bolt(self, folder):
         tool = folder / "git-bolt"
@@ -292,8 +304,7 @@ class GitHubRelease:
             else:
                 tool = self._copy_bolt(destination.parent)
                 gitpath.checkout(repo, destination, self.project, entry, self.ssh,
-                                 bolt_check=lambda work, commit: bolt.check(work, commit,
-                                                                           bolt_digest, tool))
+                                 bolt_check=bolt.Verifier(bolt_digest, tool))
         except gitpath.GitRejected as error:
             raise PublicationError(f"Git release verification failed: {error}") from None
 

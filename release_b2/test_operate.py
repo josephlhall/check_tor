@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from hashlib import sha1
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import unittest
@@ -151,8 +152,34 @@ class Operations(OperatorFixture):
         self.assertEqual(activated["commitments"], [])
         self.version, self.release = "v2.0.0", None
         self.now += 120
-        policy = self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2,
-                                            **self.options, bolt_tool=Path(os.environ["LAB_GIT_BOLT"]))
+        # Inspect the very checkout shown during approval. A change while
+        # the prompt is open must stop the release before a tag is created.
+        trees = []
+
+        def inspect(prompt):
+            context = json.loads(self.output.getvalue())["context"]
+            tree = Path(context["review_tree"])
+            trees.append(tree)
+            readme = tree / "README.md"
+            self.assertEqual(readme.read_bytes(), (g.git.repo / "README.md").read_bytes())
+            if len(trees) == 1:
+                readme.write_bytes(b"changed during review")
+            return self.confirm(prompt)
+
+        self.prompt.side_effect = inspect
+        self.output.truncate(0)
+        self.output.seek(0)
+        args = dict(self.options, bolt_tool=Path(os.environ["LAB_GIT_BOLT"]))
+        with self.assertRaisesRegex(ValueError, "checkout is dirty"):
+            self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2, **args)
+        self.assertFalse(trees[0].exists())
+        self.assertFalse(test_hosting._git(args["signing_repo"], "tag", "--list", self.version))
+        self.output.truncate(0)
+        self.output.seek(0)
+        policy = self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2, **args)
+        self.assertFalse(trees[1].exists())
+        self.assertNotEqual(*trees)
+        self.prompt.side_effect = self.confirm
         name = r.companion_name(policy["commitments"][0])
         saved = c.decode((self.root / "continuity.reservation-3.json").read_bytes())
         self.assertEqual(bytes.fromhex(saved["objects"][name]), (g.public / name).read_bytes())
@@ -160,7 +187,7 @@ class Operations(OperatorFixture):
         self.assertFalse(self.release["draft"])
         self.now += 7 * 86400
         self.assertEqual(self.controller().renew()["commitments"], policy["commitments"])
-        self.assertEqual(self.prompt.call_count, 4)
+        self.assertEqual(self.prompt.call_count, 5)
 
     def test_attended(self):
         g = self.g

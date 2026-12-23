@@ -52,7 +52,7 @@ def stage_history(site, first, plan):
     path.write_bytes(data)
     inputs = plan["inputs"] | {
         "dep-coverage": kits.MeasuredInput(path, r.H(data), "synthetic legacy approval", "fixture"),
-        "dep-bolt": _input("LAB_GIT_BOLT", "LAB_BOLT_SHA384", "Git Bolt 5.1.0"),
+        "dep-bolt": _input("LAB_GIT_BOLT", "LAB_BOLT_SHA384", "Git Bolt 6.1.0"),
     }
     site.plan = dict(plan, inputs=inputs)
     raw, grant, verified = fixture_package(site.owner, 2, 2, site.plan)

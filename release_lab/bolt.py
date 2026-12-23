@@ -1,6 +1,7 @@
 """Authenticated history expectations and offline Git Bolt verification."""
 
 import base64
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import tempfile
@@ -13,15 +14,15 @@ MAX_COMPANION = 65_536
 _MAX_RESULT = 65_536
 _KIND = "bolt-commitment-v1"
 _NAMESPACE = "release-witness-bolt-v1"
-_PROFILE = "git-bolt-blake3-v3"
+_PROFILE = "b31"
 _ALGORITHM = "blake3"
 _ENCODING = "crockford-base32"
-_DIGEST = r"[0-9abcdefghjkmnpqrstvwxyz]{51}[0g]"
+_DIGEST = r"[0-9abcdefghjkmnpqrstvwxyz]{51}[1h]"
 _ORIGIN = r"https://[a-z0-9.-]+(?:/[a-zA-Z0-9_-]+)*"
 
 
 def validate_digest(value):
-    """Require the exact lowercase encoding, including the unused trailing bits."""
+    """Require the exact lowercase encoding, including the b31 format bits."""
     c.matches(value, _DIGEST, "noncanonical Bolt digest")
     return value
 
@@ -117,9 +118,9 @@ def _unexpected_constant(_):
 
 
 def _history(repo, commit, tool, home, expected=None):
-    args = ["verify", "history", commit, "--no-shallow", "--json"]
+    args = ["check", commit, "--no-shallow", "--json"]
     if expected is not None:
-        args.extend(("--expect", expected))
+        args.extend(("--expect", "b3:" + expected))
     raw = g._command(tool, args, repo, home, data=b"", action="history verification")
     try:
         c.require(len(raw) <= _MAX_RESULT, "Bolt JSON output size")
@@ -127,23 +128,23 @@ def _history(repo, commit, tool, home, expected=None):
                             parse_constant=_unexpected_constant)
     except (ValueError, RecursionError) as error:
         raise g.GitRejected("invalid Bolt history result") from error
-    c.require(type(result) is dict and result.get("commit_sha1") == commit
-              and result.get("profile") == _PROFILE, "Bolt result commit or profile mismatch")
-    ancestry = result.get("ancestry")
-    c.require(type(ancestry) is dict and ancestry.get("kind") == "complete_to_roots"
-              and ancestry.get("shallow_grafts") == [],
+    c.fields(result, "commit digest files compared stamp other_stamps history_ends_at "
+             "submodules commits stamped_commits error")
+    c.require(result["commit"] == commit and result["error"] is None,
+              "Bolt result commit or error mismatch")
+    c.require(result["history_ends_at"] is None and type(result["commits"]) is int
+              and result["commits"] > 0 and type(result["stamped_commits"]) is int
+              and 0 <= result["stamped_commits"] <= result["commits"],
               "Bolt requires complete ancestry")
-    # A gitlink names a commit in another repository. Complete local
-    # ancestry alone would not establish the contents of that checkout.
-    modules = result.get("submodules")
-    c.require(type(modules) is dict and set(modules) == {
-        "legacy_sha1_gitlinks", "asserted_blake3_gitlinks", "verified_submodules"
-    } and all(type(count) is int and count == 0 for count in modules.values()),
-              "unsupported release gitlinks")
-    links = result.get("links")
-    c.require(type(links) is dict and links.get("ambiguous") is False
-              and result.get("unknown_companion_algorithms") == [], "ambiguous Bolt history result")
-    digest = validate_digest(result.get("b3"))
+    # A successful checkout can include an empty, uninitialized submodule.
+    # Its Git ID alone does not establish the contents of another repository.
+    c.require(result["submodules"] is False, "unsupported release gitlinks")
+    c.require(result["compared"] == ([] if expected is None else ["--expect"])
+              and result["stamp"] in ("none", "verified") and result["other_stamps"] == [],
+              "ambiguous Bolt history result")
+    for field in ("files", "digest"):
+        c.matches(result[field], "b3:" + _DIGEST, "noncanonical Bolt result")
+    digest = result["digest"][3:]
     c.require(expected is None or digest == expected, "Bolt history digest mismatch")
     return digest
 
@@ -152,30 +153,43 @@ def _commit(value):
     c.require(type(value) is str and g._OID.fullmatch(value), "an exact Git commit ID is required")
 
 
-def expectation(repo, commit, tool):
-    """Compute the separately reviewed pre-tag expectation from isolated local objects."""
+@dataclass(frozen=True)
+class Verifier:
+    """Bind both checks to one reviewed tool and one authenticated commitment."""
+
+    digest: str
+    tool: Path
+
+    def __post_init__(self):
+        validate_digest(self.digest)
+
+    def history(self, work, commit, home):
+        _commit(commit)
+        _history(work, commit, self.tool, home, expected=self.digest)
+
+    def files(self, work, commit, home):
+        _commit(commit)
+        g._command(self.tool, ["verify", "checkout", commit, "--no-shallow",
+                               "--expect", "b3:" + self.digest], work, home,
+                   data=b"", action="checkout verification")
+
+
+def expectation(repo, commit, tool, *, review_tree=None):
+    """Measure isolated objects and check the exact files offered for review."""
     _commit(commit)
     try:
         with tempfile.TemporaryDirectory(prefix="release-bolt-review-") as tmp:
             home = Path(tmp)
-            work = home / "objects.git"
-            work.mkdir()
-            g._git(work, home, "init", "--template=", "--object-format=sha1", "--bare", "--quiet")
-            g._snapshot_objects(Path(repo).absolute(), work)
+            work = home / "checkout" if review_tree is None else review_tree
+            work.mkdir(mode=0o700)
+            g._git(work, home, "init", "--template=", "--object-format=sha1", "--quiet")
+            g._snapshot_objects(Path(repo).absolute(), work / ".git")
             c.require(g._git(work, home, "cat-file", "-t", commit) == b"commit\n",
                       "reviewed object must be a commit")
             g._git(work, home, "fsck", "--strict", "--no-reflogs", "--no-dangling", commit)
-            return _history(work, commit, tool, home)
+            digest = _history(work, commit, tool, home)
+            g._materialize(work, commit, home)
+            Verifier(digest, tool).files(work, commit, home)
+            return digest
     except (OSError, TypeError) as error:
         raise g.GitRejected("invalid local Bolt review input") from error
-
-
-def check(repo, commit, digest, tool):
-    """Check the authenticated expectation inside gitpath's private Git repository."""
-    _commit(commit)
-    validate_digest(digest)
-    try:
-        with tempfile.TemporaryDirectory(prefix="release-bolt-check-") as tmp:
-            _history(Path(repo).absolute(), commit, tool, Path(tmp), expected=digest)
-    except (OSError, TypeError) as error:
-        raise g.GitRejected("invalid local Bolt verification input") from error

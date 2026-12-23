@@ -32,7 +32,7 @@ class Companion(unittest.TestCase):
         self.key = self.home / "disposable"
         self.profile = dict(project="quince", git_origin="https://git.example.invalid/source",
                             signers=[self.entry["signer"]])
-        self.digest = "0" * 51 + "g"
+        self.digest = "0" * 51 + "h"
 
     def sign(self):
         return bolt.sign(self.profile, self.entry, self.digest, self.ssh, self.key)
@@ -62,7 +62,7 @@ class Companion(unittest.TestCase):
 
     def test_tamper_wrong_key_and_namespace(self):
         obj = c.decode(self.sign())
-        body = dict(obj["body"], digest="f" * 51 + "0")
+        body = dict(obj["body"], digest="f" * 51 + "1")
         self.assertEqual(self.verify(self.resign(body)), body["digest"])
         other = self.home / "second-key"
         g._command(self.ssh, ["-q", "-t", "mldsa44-ed25519", "-N", "", "-f", other],
@@ -79,8 +79,8 @@ class Companion(unittest.TestCase):
         obj = c.decode(raw)
         body = obj["body"]
         for key, value in (("kind", "bolt-commitment-v2"), ("algorithm", "sha256"),
-                           ("encoding", "hex"), ("profile", "git-bolt-blake3-v2"),
-                           ("digest", self.digest[:-1] + "1"), ("unexpected", "field")):
+                           ("encoding", "hex"), ("profile", "git-bolt-blake3-v3"),
+                           ("digest", self.digest[:-1] + "g"), ("unexpected", "field")):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.verify(self.resign(dict(body, **{key: value})))
         self.verify(self.resign(body))
@@ -132,28 +132,39 @@ class History(unittest.TestCase):
         verified = bolt.verify(profile, entry, raw, self.ssh)
         dest = self.top / "checkout"
 
-        def check(work, oid):
+        verifier = bolt.Verifier(verified, self.tool)
+        stages = []
+
+        def history(work, oid, home):
             self.assertFalse((work / "README.md").exists())
             self.assertEqual(oid, commit)
-            bolt.check(work, oid, verified, self.tool)
+            stages.append("history")
+            verifier.history(work, oid, home)
 
-        with mock.patch.object(bolt, "check", wraps=bolt.check) as real:
-            g.checkout(self.repo, dest, "quince", entry, self.ssh, bolt_check=check)
-            real.assert_called_once()
+        def files(work, oid, home):
+            self.assertTrue((work / "README.md").is_file())
+            self.assertFalse(dest.exists())
+            self.assertEqual(oid, commit)
+            stages.append("files")
+            verifier.files(work, oid, home)
+
+        checks = mock.Mock(history=history, files=files)
+        g.checkout(self.repo, dest, "quince", entry, self.ssh, bolt_check=checks)
+        self.assertEqual(stages, ["history", "files"])
         self.assertTrue((dest / "README.md").is_file())
         self.assertEqual((dest / ".git" / "HEAD").read_text().strip(), commit)
 
-        wrong = bolt.sign(profile, entry, "0" * 52, self.ssh, self.home / "disposable")
+        wrong = bolt.sign(profile, entry, "0" * 51 + "1", self.ssh, self.home / "disposable")
         signed = bolt.verify(profile, entry, wrong, self.ssh)
         with self.assertRaises(ValueError):
             g.checkout(self.repo, self.top / "refused", "quince", entry, self.ssh,
-                       bolt_check=lambda work, oid: bolt.check(work, oid, signed, self.tool))
+                       bolt_check=bolt.Verifier(signed, self.tool))
         self.assertFalse((self.top / "refused").exists())
         hook = mock.Mock()
         with self.assertRaises(ValueError):
             g.checkout(self.repo, self.top / "bad-tag", "quince", dict(entry, tag=self.root),
                        self.ssh, bolt_check=hook)
-        hook.assert_not_called()
+        self.assertEqual(hook.mock_calls, [])
 
     def test_gitlink_is_not_a_verified_checkout(self):
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.root},other")
@@ -199,7 +210,7 @@ class History(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rejected fsck"):
             bolt.expectation(self.repo, commit, self.tool)
         with self.assertRaises(ValueError):
-            bolt.check(self.repo, commit, expected, self.tool)
+            bolt.Verifier(expected, self.tool).history(self.repo, commit, self.home)
 
     def test_shallow_boundary(self):
         self.git("commit", "--allow-empty", "-m", "Tip")
@@ -209,7 +220,7 @@ class History(unittest.TestCase):
         (git_dir / "shallow").write_text(tip + "\n")
         (git_dir / "objects" / self.root[:2] / self.root[2:]).unlink()
         with self.assertRaises(ValueError):
-            bolt.check(self.repo, tip, expected, self.tool)
+            bolt.Verifier(expected, self.tool).history(self.repo, tip, self.home)
         with self.assertRaises(ValueError):
             bolt.expectation(self.repo, tip, self.tool)
 
@@ -217,30 +228,82 @@ class History(unittest.TestCase):
         expected = bolt.expectation(self.repo, self.root, self.tool)
         for tool in (Path("git-bolt"), self.top / "missing-bolt", Path("/usr/bin/false")):
             with self.subTest(tool=tool), self.assertRaises(ValueError):
-                bolt.check(self.repo, self.root, expected, tool)
-        valid = dict(profile=bolt._PROFILE, commit_sha1=self.root, b3=expected,
-                     ancestry=dict(kind="complete_to_roots", shallow_grafts=[]),
-                     submodules=dict(legacy_sha1_gitlinks=0, asserted_blake3_gitlinks=0,
-                                     verified_submodules=0),
-                     links=dict(ambiguous=False), unknown_companion_algorithms=[])
+                bolt.Verifier(expected, tool).history(self.repo, self.root, self.home)
+        valid = dict(commit=self.root, digest="b3:" + expected, files="b3:" + expected,
+                     compared=["--expect"], stamp="none", other_stamps=[], submodules=False,
+                     commits=1, stamped_commits=0, history_ends_at=None, error=None)
         control = c.encode(valid)
-        outputs = (
+        outputs = [
             control + b"{}",
-            b'{"b3":null,' + control[1:],
-            c.encode(dict(valid, profile="git-bolt-blake3-v2")),
-            c.encode(dict(valid, commit_sha1="a" * 40)),
-            c.encode(dict(valid, b3="G" + expected[1:])),
-            c.encode(dict(valid, b3="0" * 52)),
-            c.encode(dict(valid, ancestry=dict(kind="shallow_boundary", shallow_grafts=[self.root]))),
-            c.encode(dict(valid, links=dict(ambiguous=True))),
-            c.encode(dict(valid, unknown_companion_algorithms=["unrecognized"])),
-        )
+            b'{"digest":null,' + control[1:],
+            c.encode({k: v for k, v in valid.items() if k != "history_ends_at"}),
+            c.encode(dict(valid, profile="git-bolt-blake3-v3")),
+        ]
+        for field, value in (
+            ("commit", "a" * 40), ("digest", "b3:G" + expected[1:]),
+            ("digest", "b3:" + "0" * 51 + "1"), ("files", "b3:" + "0" * 52),
+            ("history_ends_at", self.root), ("compared", []), ("error", "incomplete"),
+            ("stamp", "partial"), ("other_stamps", ["unknown"]), ("submodules", 0),
+            ("commits", True), ("stamped_commits", 2),
+        ):
+            outputs.append(c.encode(dict(valid, **{field: value})))
+        verifier = bolt.Verifier(expected, self.tool)
         with mock.patch.object(g, "_command", return_value=control) as command:
-            bolt.check(self.repo, self.root, expected, self.tool)
+            verifier.history(self.repo, self.root, self.home)
             self.assertEqual(command.call_args.args[1],
-                             ["verify", "history", self.root, "--no-shallow", "--json",
-                              "--expect", expected])
+                             ["check", self.root, "--no-shallow", "--json",
+                              "--expect", "b3:" + expected])
             for output in outputs:
                 with self.subTest(output=output), self.assertRaises(ValueError):
                     command.return_value = output
-                    bolt.check(self.repo, self.root, expected, self.tool)
+                    verifier.history(self.repo, self.root, self.home)
+
+    def test_clean_crlf_conversion_refused_at_review_and_delivery(self):
+        (self.repo / ".gitattributes").write_text("README.md text eol=crlf\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-m", "Convert on checkout")
+        commit = self.oid("HEAD")
+        blob = self.git("cat-file", "blob", commit + ":README.md")
+        with self.assertRaisesRegex(ValueError, "checkout verification"):
+            bolt.expectation(self.repo, commit, self.tool)
+        self.assertEqual(self.git("tag"), b"")
+        # Model a valid independently signed tuple despite a local transformation.
+        digest = bolt._history(self.repo, commit, self.tool, self.home)
+        entry = g.sign_fixture(self.repo, "quince", "v1.0.0", self.ssh, expected_commit=commit)
+        ordinary = self.top / "ordinary"
+        g.checkout(self.repo, ordinary, "quince", entry, self.ssh)
+        self.assertEqual(len(blob), 27)
+        self.assertEqual((ordinary / "README.md").read_bytes(), blob[:-1] + b"\r\n")
+        dest = self.top / "refused"
+        with self.assertRaisesRegex(ValueError, "checkout verification"):
+            g.checkout(self.repo, dest, "quince", entry, self.ssh,
+                       bolt_check=bolt.Verifier(digest, self.tool))
+        self.assertFalse(dest.exists())
+
+    def test_review_checks_files_that_git_status_can_ignore(self):
+        (self.repo / ".gitignore").write_text("ignored\n")
+        (self.repo / "link").symlink_to("README.md")
+        self.git("add", ".gitignore", "link")
+        self.git("commit", "-m", "Review all paths")
+        commit = self.oid("HEAD")
+        tree = self.top / "review"
+        digest = bolt.expectation(self.repo, commit, self.tool, review_tree=tree)
+        verifier = bolt.Verifier(digest, self.tool)
+        path = tree / "README.md"
+        extra = tree / "ignored"
+        extra.write_bytes(b"extra")
+        self.assertEqual(g._git(tree, self.home, "status", "--porcelain"), b"")
+        with self.assertRaises(ValueError):
+            verifier.files(tree, commit, self.home)
+        extra.unlink()
+        path.chmod(0o755)
+        with self.assertRaises(ValueError):
+            verifier.files(tree, commit, self.home)
+        path.chmod(0o644)
+        link = tree / "link"
+        link.unlink()
+        with self.assertRaises(ValueError):
+            verifier.files(tree, commit, self.home)
+        link.symlink_to("other")
+        with self.assertRaises(ValueError):
+            verifier.files(tree, commit, self.home)
