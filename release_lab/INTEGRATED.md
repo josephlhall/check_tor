@@ -1,5 +1,12 @@
 # Integrated offline release rehearsal
 
+This is a disposable qualification exercise, not a production deployment
+record. It demonstrates the current controller, kit and history-companion
+rules using synthetic identities and local transport. It cannot establish
+public reachability, operational separation or authorization for a release.
+For public behavior see [VERIFYING.md](../VERIFYING.md); for the history rule
+see [BOLT.md](BOLT.md).
+
 This exercises the candidate across an installed verifier, an independent
 observer process and a synthetic publisher. It uses only disposable identities.
 It does not contact a provider, open a listener, or execute a checkout.
@@ -7,8 +14,9 @@ It does not contact a provider, open a listener, or execute a checkout.
 ## Reproduce
 
 Start with the [trusted lab environment](README.md) and a separately measured
-[kit plan](KITS.md) for the host. Include the current reviewed release_lab
-tree in the checker ZIP. Set LAB_SSH_KEYGEN to the absolute path of the
+[kit plan](KITS.md) for the host. Include the explicitly selected, reviewed
+runtime members in the checker ZIP; do not treat the entire `release_lab/`
+tree as the runtime inventory. Set LAB_SSH_KEYGEN to the absolute path of the
 independently verified hybrid-capable helper. Point LAB_KIT_INPUTS at the
 approved base plan, outside the checkout. The rehearsal adds measured
 history components only after freezing each disposable project's first

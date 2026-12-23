@@ -1,5 +1,19 @@
 # Offline executable verifier kits
 
+This document describes both an offline assembly exercise and the evidence
+needed to package a deployed kit. They are not interchangeable: Candidate 02
+uses synthetic inputs, while a deployment must select and measure its exact
+runtime members, instructions, notices and embedded reader inputs.
+
+For example, both December 23 Kit 2 checker ZIPs contained 70 Python
+sources, including 32 test modules, and no repository Markdown. The five
+reader applications included those same Python bytes. Those are historical
+observations. Compare each new checker against its reviewed source list,
+then compare every packaged reader's Python members with its checker.
+Measure `instructions.txt`, dependency notices, provenance and the embedded
+trust and introduction separately. A changed bootstrapping application
+alone cannot replace the code in a signed kit.
+
 Candidate 02 uses the existing signed `kit-v1` grant, flat archive and
 `files-v1` manifest. [Kit assembly and verification](kits.py) have no provider
 client or runtime acquisition step. The inert packages created by
@@ -11,10 +25,12 @@ Use a trusted local copy of the packaging code and the offline Python
 environment in [the lab instructions](README.md). Prepare the following files
 outside the repository in a private directory.
 
-- **Checker.** A ZIP containing the reviewed `release_lab/` code, for example
-  `git archive --format=zip --output=checker.zip REVIEWED_COMMIT release_lab`.
-  Authenticate the full commit and review the resulting archive and code
-  before measuring it. Keep any signer or operational data out of the ZIP.
+- **Checker.** A ZIP containing an explicit, reviewed member list from
+  `release_lab/`. `git archive ... release_lab` is a useful broad review input,
+  not proof that it is the runtime inventory: it can include Markdown and
+  other non-runtime files. Authenticate the full commit, review both the
+  selected member list and resulting archive, then measure the exact ZIP.
+  Keep any signer or operational data out of the ZIP.
 - **SSH helper.** The approved OpenSSH 10.6p2 `ssh-keygen` build for the target.
   Debian 12 uses a Debian 12-compatible binary. Keep the host's SSH installation
   unchanged. Retain the build's source, toolchain, runtime linkage, independent

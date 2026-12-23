@@ -66,14 +66,58 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
                     result = subprocess.run([sys.executable, "-ISB", "-c", script, app, libc],
                                             text=True, capture_output=True, timeout=20)
                     self.assertEqual(result.returncode, 1)
-                    expected = "extraction reached" if libc == "glibc 2.36" else "REFUSED unsupported kit libc"
-                    self.assertEqual(result.stderr.strip(), expected)
+                    if libc == "glibc 2.36":
+                        self.assertEqual(result.stderr.strip(), "extraction reached")
+                    else:
+                        self.assertEqual(result.stderr.splitlines(), [
+                            "REFUSED unsupported kit libc",
+                            "Compare your Linux glibc version with the current independent installation page.",
+                        ])
 
-    def test_retry_instructions(self):
+    def test_bootstrap_flags_refuse_before_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "reader.pyz"
+            with zipfile.ZipFile(app, "w") as archive:
+                archive.writestr("runtime", f"linux-{os.uname().machine}-cp{sys.version_info.major}{sys.version_info.minor}")
+                archive.writestr("__main__.py", reader_cli._MAIN)
+            script = """import runpy, sys, zipfile
+def fail(*args, **kwargs):
+    raise SystemExit('extraction reached')
+zipfile.ZipFile.extractall = fail
+runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+            result = subprocess.run([sys.executable, "-B", "-c", script, app], text=True,
+                                    capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.splitlines(), [
+            "REFUSED run with -ISB",
+            "Use the exact command and matching interpreter from the independently confirmed installation page. Keep the -ISB options.",
+        ])
+
+    def test_refusal_hints(self):
         errors = {
-            "public enrollment expired": "independent instructions",
-            "public enrollment selection mismatch": "independent instructions",
-            "could not fetch the selected Git tag": "retry verify",
+            "authenticated kit update required": "Run upgrade, then retry verify with a new destination.",
+            "existing reader requires independent recovery": "preserve the history and get recovery help.",
+            "public enrollment expired": "Retry first only if you know enrollment did not finish.",
+            "public enrollment selection mismatch": "Stop if the mismatch persists or enrollment is uncertain.",
+            "could not fetch the selected Git tag": "No checkout was verified.",
+            "private reader directory required": "Check the reader directory ownership and permissions.",
+            "invalid release version": "Use the exact release tag listed",
+            "destination already exists": "Choose a destination that does not exist.",
+            "checkout destination already exists": "Choose a destination that does not exist.",
+            "keep checkouts outside reader state": "Choose a destination outside ~/.release-reader.",
+            "approval window": "Check your clock and stop",
+            "unapproved version": "does not list this version",
+            "pending incident hold": "Do not run the checkout",
+            "incomplete companion list": "Do not run the checkout",
+            "withdrawn version": "An upgrade cannot clear a withdrawal.",
+            "retired generation": "Do not run the checkout or enroll again.",
+            "independent recovery required": "Do not enroll again.",
+            "required history verifier unavailable": "Do not run the checkout or substitute a weaker result.",
+            "git-bolt rejected history verification": "Do not run the checkout or substitute a weaker result.",
+            "git-bolt rejected checkout verification": "Do not run the checkout or substitute a weaker result.",
+            "ssh-keygen rejected -Y": "Do not run the checkout or substitute a weaker result.",
+            "decision expired at handoff": "The approval expired before verification finished.",
         }
         for message, hint in errors.items():
             with self.subTest(message=message), patch.object(sys, "stderr", io.StringIO()) as output, \
@@ -84,6 +128,62 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
                 self.assertEqual(exit_code.exception.code, 1)
                 self.assertTrue(output.getvalue().startswith("REFUSED " + message + "\n"))
                 self.assertIn(hint, output.getvalue())
+
+    def test_os_errors_do_not_expose_local_paths(self):
+        with patch.object(sys, "stderr", io.StringIO()) as output, \
+                patch.object(sys, "argv", ["reader.pyz", "first", "v1.0.0", "dest"]), \
+                patch.object(reader_cli, "run", side_effect=OSError("/private/reader-state")):
+            with self.assertRaises(SystemExit) as exit_code:
+                reader_cli.main(None)
+            self.assertEqual(exit_code.exception.code, 1)
+        self.assertEqual(output.getvalue().splitlines(), [
+            "REFUSED local reader operation failed",
+            "A required local reader operation could not complete. Preserve the reader history and get help.",
+        ])
+
+    def test_help_describes_the_actual_reader_contract(self):
+        with patch.object(sys, "argv", ["reader.pyz", "--help"]), \
+                patch.object(sys, "stdout", io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as exit_code:
+                reader_cli.main(None)
+            self.assertEqual(exit_code.exception.code, 0)
+        self.assertIn("without running it", output.getvalue())
+        self.assertIn("Check the reader's fingerprint before each use.", output.getvalue())
+        self.assertIn("Enroll this computer once", output.getvalue())
+        self.assertRegex(output.getvalue(), r"saved\s+reader history")
+        self.assertIn("No release is checked out.", output.getvalue())
+
+    def test_wrong_runtime_before_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "reader.pyz"
+            with zipfile.ZipFile(app, "w") as archive:
+                archive.writestr("runtime", "unsupported")
+                archive.writestr("__main__.py", reader_cli._MAIN)
+            script = """import runpy, sys, zipfile
+def fail(*args, **kwargs):
+    raise SystemExit('extraction reached')
+zipfile.ZipFile.extractall = fail
+runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+            result = subprocess.run([sys.executable, "-ISB", "-c", script, app],
+                                    capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.splitlines(), [
+            "REFUSED unsupported kit runtime",
+            "Compare your Python build and processor architecture with the current independent installation page.",
+        ])
+
+    def test_progress_is_tty_only(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        with patch.object(sys, "stderr", io.StringIO()) as redirected:
+            reader_cli._progress("Checking the selected release…")
+            self.assertEqual(redirected.getvalue(), "")
+        with patch.object(sys, "stderr", Terminal()) as terminal:
+            reader_cli._progress("Checking the selected release…")
+            self.assertEqual(terminal.getvalue(), "Checking the selected release…\n")
 
     def test_upgrade_takes_no_checkout_arguments(self):
         with patch.object(sys, "argv", ["reader.pyz", "upgrade", "v1.0.0", "dest"]), \
@@ -152,7 +252,7 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
         (folder / "withheld").rename(slot)
         upgraded = run("upgrade")
         self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
-        self.assertIn("revision 2", upgraded.stdout)
+        self.assertEqual(upgraded.stdout, "TEST ONLY quince revision 2\n")
         legacy = run("verify", "v1.0.0", folder / "legacy")
         self.assertEqual(legacy.returncode, 0, legacy.stderr)
         self.assertEqual(legacy.stdout.strip(), "TEST ONLY quince v1.0.0 " + first["releases"][0]["commit"])
@@ -237,7 +337,11 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
                 self.assertEqual(result.stdout.strip(), "TEST ONLY quince revision 2")
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("TEST ONLY quince v1.0.0 " + entry["commit"], result.stdout)
+                lines = ["TEST ONLY quince v1.0.0 " + entry["commit"]]
+                if action == "first":
+                    lines.insert(0, "Enrolled. Use verify for subsequent checkouts.")
+                self.assertEqual(result.stdout.splitlines(), lines)
+                self.assertEqual(result.stderr, "")
                 self.assertEqual((dest / ".git/HEAD").read_text().strip(), entry["commit"])
                 self.assertEqual((dest / "README.md").read_text(), "# Synthetic project quince\n")
 

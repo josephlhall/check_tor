@@ -1,10 +1,23 @@
 # Release Witness history verification
 
-This is the transition procedure for a future activation. It changes no
-published approval. The tag on `v1.12.0` carries no authenticated history
-digest. The [comparison](SOURCE-COMMITMENTS.md) explains what the extra
-evidence can establish. The scanner and its installation dependencies are
-unchanged.
+Generation 1 began using policy v3 on December 23, 2026. The one-time cutover
+is complete. The independently authenticated legacy list contains only
+`v1.12.0`; that release keeps its ordinary verification. Each later covered
+release requires a signed history companion and a check of the delivered files.
+The first such production release remained pending at that evidence cutoff.
+Use the one-time activation procedure below only for a deployment that still
+needs this transition. The [comparison](SOURCE-COMMITMENTS.md) is the dated
+5.1.0 study; this contract uses independently qualified Git Bolt 6.1.0
+behavior. The scanner does not require Git Bolt to run.
+
+Four records have distinct roles:
+
+| Record | Role |
+| --- | --- |
+| Signed annotated tag | Binds the authorized signer to the exact release and direct commit. |
+| Signed companion | Binds the expected `b31` digest to the release, repository and tag under a separate signature namespace. |
+| Authenticated policy | Binds ordered releases, denials, companion references, deadlines and kit requirements. |
+| Independently introduced legacy fingerprints | Define which exact records predate mandatory companions; a server cannot enlarge this exception. |
 
 ## What makes a companion mandatory
 
@@ -93,7 +106,9 @@ checks. The evidence binds the approved Git history. It says nothing about
 who originally wrote each change, whether earlier code was reviewed or the
 safety of running it. There is no SHA-256 snapshot or Git hash migration.
 
-## Activate once, separately from a release
+<a name="activate-once-separately-from-a-release"></a>
+
+## One-time activation for another deployment
 
 1. Confirm the last genuine decision and incident status. Resolve pending
    publication and custody discrepancies. Freeze the prefix and prepare
@@ -141,7 +156,9 @@ its earliest expiry. The new introduction requires v3 even on first use.
 Neither generation of reader can infer the latest approval from a missing
 successor. Preserve the nine-day upper bound, DNS holds and permanent Stop.
 
-## Publication and recovery
+<a name="publication-and-recovery"></a>
+
+## Normal release, renewal, kit change and recovery
 
 Follow [the operator runbook](../release_b2/OPERATIONS.md). The private claim
 binds the pre-tag expectation and hosting intent. The exact reservation adds
@@ -164,7 +181,7 @@ missing companions by signing again.
 
 ## Recurring cost and limits
 
-Each new release adds one hybrid signing operation, one immutable file
+Each new history-covered release adds one hybrid signing operation, one immutable file
 and one policy reference. Local review and draft and published checks read
 the history and compare the files on disk. A reader fetches only the
 selected release's companion and runs both checks offline. The Tuesday decision reuses all

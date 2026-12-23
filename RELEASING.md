@@ -1,24 +1,42 @@
 # Releasing check_tor
 
+## What are you trying to do?
+
+| Task | Go to | First decision |
+| --- | --- | --- |
+| Release a new version | [Prepare and verify the release commit](#prepare-and-verify-the-release-commit), then [Publish a covered release](#publish-a-covered-release) | Are the exact commit, checks, tools, coverage, notes and intended changes ready for review? |
+| Renew an unchanged approval | [Renew and monitor](#renew-and-monitor) | Are all substantive choices unchanged and the current evidence trustworthy? |
+| Change a kit, location or authority | [Maintain the installation](#maintain-the-installation) and the applicable authority procedure | Which signed inputs, installations and independent instructions have to change together? |
+| Decline further installations of one release | [Selective denial](#selective-denial) | Does the complete denial list preserve every prior denial? |
+| Respond to a suspected emergency | [Resume, withdraw and recover](#resume-withdraw-and-recover) | Stop routine work. Is this a temporary DNS hold or a signed Stop that retires the generation? |
+| Resume interrupted work | [Resume, withdraw and recover](#resume-withdraw-and-recover) | What was already authorized, signed, reserved and possibly visible? |
+| Recover lost, restored or suspect state | [Resume, withdraw and recover](#resume-withdraw-and-recover) | What independent evidence establishes continuity and incident history? |
+| Interpret a notification | [Alert guide](ALERTS.md) | Did the sender report a failure, or did reports stop arriving? |
+
 Release the reviewed `main` commit after the checks for that exact commit
 pass. A release consists of an annotated Git tag and a GitHub Release. Users
 receive the repository source, so leave generated packages and archives out
 of the release assets. If a tag is intended only as a source checkpoint,
 record that decision before tagging.
 
-Starting with `v1.12.0`, the [release plan](https://github.com/josephlhall/check_tor/issues/100) calls for **Release Witness**, a software signing system that requires both conventional and post-quantum signatures. The maintainer approves each release, and an observer on another network checks the published approval before the GitHub Release goes live.
+**Historical context.** The `v1.12.0` [release plan](https://github.com/josephlhall/check_tor/issues/100)
+introduced **Release Witness**, a software signing system that requires both
+conventional and post-quantum signatures. The maintainer approves each
+release, and an observer on another network checks the published approval
+before the GitHub Release goes live.
 
-Direct users to the [verification guide](VERIFYING.md). The installation page at [verify.josephhall.org](https://verify.josephhall.org/check_tor/) lists the versions users can verify. The reader checks whether the maintainer’s approval is still valid when someone requests a checkout. Use the [covered-release procedure](#publish-a-covered-release) for [commissioning](https://github.com/josephlhall/check_tor/issues/101). Rehearse with disposable keys and synthetic releases. External trials, production setup and publication require separate authorization. Leave earlier tags unsigned.
+Direct users to the [verification guide](VERIFYING.md). The installation page at [verify.josephhall.org](https://verify.josephhall.org/check_tor/) lists the versions readers can verify. The reader checks whether the maintainer’s approval is still valid when someone requests a checkout. Rehearse with disposable keys and synthetic releases. Production changes and publication require separate authorization.
 
-The status statements in the [lab overview](release_lab/README.md) and
-[installed reader notes](release_lab/INSTALLED-READER.md) describe the
-pre-commissioning build. Those files are part of the measured checker.
-Account for documentation changes inside `release_lab/` when comparing
-kit inputs. Never replace an artifact under an existing signed grant.
+For the public design boundary and history-check rationale, see
+[How Release Witness works](RELEASE-WITNESS.md). This runbook remains the
+attended maintainer procedure.
 
-If commissioning is substantially delayed, ask the maintainer whether to wait
-or separately authorize an [unsigned maintenance release](#publish-an-unsigned-release).
-Reassess the version sequence and first covered version before changing plans.
+Check the actual file inventories of the selected checker, kits and reader
+applications. The Kit 2 checkers included Python sources and tests from
+`release_lab/`. They contained no repository Markdown. Instructions, bundled
+notices and embedded reader inputs have their own measurements. A documentation
+change in Git still changes the release candidate and its history digest. Never
+replace an artifact under an existing signed grant.
 
 ## Choose the version
 
@@ -104,79 +122,18 @@ operator suite counts. Require no skips and compare both runs of each
 two-project rehearsal. Match measured checker, helper, dependencies and
 kit inputs to the artifacts selected for deployment.
 
-## Publish an unsigned release
-
-Enter the chosen release tag. Create an annotated tag on `release_commit`
-and confirm it resolves to that SHA.
-
-```zsh
-read -r 'version?New release tag > '
-git tag --annotate "$version" --message "check_tor $version" "$release_commit"
-git show --no-patch "$version"
-test "$(git rev-parse "refs/tags/${version}^{commit}")" = "$release_commit"
-```
-
-Once that check passes, push the tag and create the GitHub Release as a
-draft. `--verify-tag` requires the tag to exist on the remote.
-
-```zsh
-git push origin "refs/tags/$version"
-gh release create "$version" \
-  --repo josephlhall/check_tor \
-  --verify-tag \
-  --title "check_tor $version" \
-  --draft \
-  --generate-notes
-```
-
-Review the draft's title and generated notes for completeness and accuracy.
-Edit them as needed before publishing. If you saved revised notes in a
-file, pass that file to `gh release edit` with `--notes-file`.
-
-```zsh
-gh release view "$version" --repo josephlhall/check_tor
-```
-
-Publish the reviewed draft.
-
-```zsh
-gh release edit "$version" --repo josephlhall/check_tor --draft=false
-```
-
-Verify that the remote annotated tag resolves to `release_commit` and the
-GitHub Release reports the expected `tagName` with `isDraft: false`.
-The `^{}` suffix asks Git for the commit referenced by the annotated tag.
-
-```zsh
-remote_commit=$(git ls-remote --exit-code --tags origin "refs/tags/${version}^{}" | cut -f1)
-test "$remote_commit" = "$release_commit"
-gh release view "$version" --repo josephlhall/check_tor --json tagName,isDraft,url
-```
-
-### Recover an unsigned release
-
-If a tag points to the wrong commit and is still local, delete it with
-`git tag --delete "$version"` and recreate it on the validated commit.
-
-Keep pushed tags in place during routine recovery. If the tagged code is
-sound, correct release notes or other metadata on the existing GitHub
-Release. If the tagged code needs a fix, review the fix and release it
-as a new patch version.
-
-If the tag push succeeded but GitHub Release creation failed, fix the
-publication problem and rerun `gh release create` for the same tag.
-
 ## Publish a covered release
 
 ### Authorize the candidate
 
-Review the full delta since the last published tag. For `v1.12.0`,
-include the reader capability and the [ordinary scanner changes](MEASUREMENT-VALIDATION.md#ordinary-scan-integrity-and-comparability).
-Explain stricter startup admission and exit 1 without a completion summary
-on local processing failure. Check compatibility and scientific comparability
-before confirming SemVer. Record the maintainer's approval of the exact
-commit, version, coverage, trust and recovery channels, alert coverage,
-renewal responsibility and residual risks before signing.
+Review the full delta since the last published tag. The `v1.12.0` decision
+included the reader capability and the [ordinary scanner changes](MEASUREMENT-VALIDATION.md#ordinary-scan-integrity-and-comparability),
+including stricter startup admission and exit 1 without a completion summary
+on local processing failure. Treat that as historical context, not a checklist
+for a new candidate. Check the actual candidate's compatibility and scientific
+comparability before confirming SemVer. Record the maintainer's approval of
+the exact commit, version, coverage, trust and recovery channels, alert
+coverage, renewal responsibility and residual risks before signing.
 
 Use [prior qualification](https://github.com/josephlhall/check_tor/issues/100)
 where the platform, tools and assumptions still match. The hosted Linux
@@ -194,8 +151,11 @@ actual permissions before enabling writes. The [release lab](release_lab/README.
 exercises these controls with fixtures. Use the
 [operator runbook](release_b2/OPERATIONS.md) for the attended interface and
 its separate commissioning checks. Record backup and recovery checks
-privately. At commissioning and the first Tuesday renewal, record elapsed
-and hands-on time, approvals, key unlocks, retries and human alert receipt.
+privately. [G1 commissioning](https://github.com/josephlhall/check_tor/issues/101)
+included the first attended Tuesday renewal on December 22, 2026. It preceded
+the history cutover. Record the first ordinary renewal retaining a published
+companion separately, including elapsed and hands-on time, prompts, retries,
+reused inputs and human alert receipt.
 Keep the public handoff free of private operational details.
 
 For each release, the maintainer reviews the version, project, full commit ID,
@@ -206,16 +166,15 @@ proceeding. Record explicit approval and signing intent before creating a tag.
 Record the actual approval time and the earliest applicable deadline. A workflow
 event, passing CI or a draft on GitHub supplies no maintainer approval.
 
-### Activate history verification separately
+<a name="activate-history-verification-separately"></a>
 
-The [history protocol](release_lab/BOLT.md) applies to future releases after
-an explicit material change. It adds no retroactive commitment to `v1.12.0`.
-Before activation, independently freeze the legacy tuple list, qualify and
-stage the updated reader, kit and observer, and prepare the public upgrade
-instructions. Confirm the transition on its own, including fresh enrollment
-and an existing reader's upgrade, before approving another release.
-Follow the [operator steps](release_b2/OPERATIONS.md#activate-history-verification)
-for the exact inputs and restart rules.
+### Historical transition to history verification
+
+The initial policy-v3 activation was a one-time material transition. It added
+no retroactive commitment to `v1.12.0`. Preserve its frozen legacy coverage,
+reader history and transition evidence. Do not repeat `activate=True` for a
+routine release or a kit replacement. A new generation has its own separately
+authorized transition and recovery procedure.
 
 ### Sign and publish
 
@@ -275,10 +234,16 @@ signature. For example, a rehearsal of `v1.12.0` uses
    Use the independently authenticated reader procedure to verify the exact
    tag object, check out the full approved commit ID detached and confirm
    `HEAD` and a clean checkout. For a new v3 release require
-   `VERIFIED HISTORY`. Record the results with the release evidence.
+   a successful exit and full equality with the independently established
+   `VERIFIED HISTORY` line for the project, version and entire commit ID.
+   Record the results with the release evidence.
    Treat any post-promotion mismatch as an incident.
 
 ### Renew and monitor
+
+Use the [Tuesday checklist](release_b2/OPERATIONS.md#tuesday-renewal-and-monitoring).
+For an interrupted operation, [resolve the original decision](release_b2/OPERATIONS.md#i-approved-something-and-the-process-stopped)
+before considering a new one.
 
 The first approval can happen on any day. Renew on the next Tuesday from
 08:00 to 10:00 America/New_York, even if the first approval still has time
@@ -307,6 +272,17 @@ completed safely.
 When Healthchecks sends an email or Signal message, use the [alert guide](ALERTS.md) to distinguish a reported failure from a missing report. It covers G1 Observation, G1 Renewal, G1 Withdrawal and G1 Pending. A missed renewal and an expired approval can trigger the same alert, so check the actual deadline even if the check comes back up.
 
 Track missed renewals, approaching and past deadlines, interruptions in reporting, unfinished publications and withdrawals separately. Confirm that the maintainer received the alerts on both channels. Healthchecks can accept a report without delivering either message. Investigate any gap in observation or delivery. No gap extends an approval. Exercise a missed renewal and complete the first real scheduled renewal before relying on the schedule.
+
+### Selective denial
+
+A denial changes the signed release list; it is not an unchanged Tuesday
+renewal. Reconcile the published decision, local journal, independent
+continuity evidence and incident record before preparing the successor.
+Retain every earlier denial and add the newly denied version to one complete,
+sorted list. Review the exact resulting policy digest, deadline, affected
+reader behavior and recovery consequences before approving it. Do not use a
+denial to repair an uncertain publication or to clear a withdrawal: preserve
+the uncertainty and follow the recovery procedure instead.
 
 ### Resume, withdraw and recover
 
@@ -375,3 +351,70 @@ enabling publication.
   and reader pins before approaching any bound. Retain numbered history,
   prior roots, kits, withdrawals and transition evidence. If an existing
   reader cannot catch up safely, preserve its state for supervised recovery.
+
+## Publish an unsigned release only with separate authorization
+
+This is an exception for a separately authorized release. It is not a fallback
+for a failed covered-release check. Preserve the failure evidence and use the
+[recovery procedure](#resume-withdraw-and-recover) when a covered release
+cannot proceed.
+
+Enter the chosen release tag. Create an annotated tag on `release_commit`
+and confirm it resolves to that SHA.
+
+```zsh
+read -r 'version?New release tag > '
+git tag --annotate "$version" --message "check_tor $version" "$release_commit"
+git show --no-patch "$version"
+test "$(git rev-parse "refs/tags/${version}^{commit}")" = "$release_commit"
+```
+
+Once that check passes, push the tag and create the GitHub Release as a
+draft. `--verify-tag` requires the tag to exist on the remote.
+
+```zsh
+git push origin "refs/tags/$version"
+gh release create "$version" \
+  --repo josephlhall/check_tor \
+  --verify-tag \
+  --title "check_tor $version" \
+  --draft \
+  --generate-notes
+```
+
+Review the draft's title and generated notes for completeness and accuracy.
+Edit them as needed before publishing. If you saved revised notes in a
+file, pass that file to `gh release edit` with `--notes-file`.
+
+```zsh
+gh release view "$version" --repo josephlhall/check_tor
+```
+
+Publish the reviewed draft.
+
+```zsh
+gh release edit "$version" --repo josephlhall/check_tor --draft=false
+```
+
+Verify that the remote annotated tag resolves to `release_commit` and the
+GitHub Release reports the expected `tagName` with `isDraft: false`.
+The `^{}` suffix asks Git for the commit referenced by the annotated tag.
+
+```zsh
+remote_commit=$(git ls-remote --exit-code --tags origin "refs/tags/${version}^{}" | cut -f1)
+test "$remote_commit" = "$release_commit"
+gh release view "$version" --repo josephlhall/check_tor --json tagName,isDraft,url
+```
+
+### Recover an unsigned release
+
+If a tag points to the wrong commit and is still local, delete it with
+`git tag --delete "$version"` and recreate it on the validated commit.
+
+Keep pushed tags in place during routine recovery. If the tagged code is
+sound, correct release notes or other metadata on the existing GitHub
+Release. If the tagged code needs a fix, review the fix and release it
+as a new patch version.
+
+If the tag push succeeded but GitHub Release creation failed, fix the
+publication problem and rerun `gh release create` for the same tag.
