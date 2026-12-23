@@ -104,7 +104,11 @@ safety of running it. There is no SHA-256 snapshot or Git hash migration.
    `Trust.activation` and the introduction. Pin the exact archive, checker,
    file-ID URL and new kit revision. Keep them available independently of
    GitHub. Stage the instructions with a clear switch time. If a renewal or
-   other decision takes the planned revision, update the activation pins,
+   other decision takes the planned revision, stop and authenticate the new
+   predecessor. Recheck the legacy list, denials and offered kit. A changed
+   legacy list requires fresh independent approval of the coverage pins.
+   Repeat affected kit, operator and observer preparation, ensuring the new
+   mandatory kit exceeds the latest offer. Update the activation pins,
    rebuild the controllers and verify their new fingerprints before proceeding.
 2. Stage the upgraded observer and verifier separately. Establish the
    updated service measurement under supervision. Verify the previous
