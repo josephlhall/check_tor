@@ -424,7 +424,19 @@ class Reader:
             require(platform == state["installed"]["platform"], "upgrade platform changed")
             offered = r.kit(profile, policy["kit"])
             require(offered["revision"] >= current, "kit downgrade")
+
+            def check_checker_pin(installation):
+                # A restart may reuse measured files without another download.
+                # Compare the independent pin even on that path, but let a
+                # newer signed kit supersede the introduced checker.
+                intro = source.introduction
+                if intro and offered["revision"] == intro.minimum_kit:
+                    checker = installation["files"].get("checker")
+                    require(checker and checker[1] == intro.checker_sha384,
+                            "independent checker pin mismatch")
+
             if offered["revision"] == current:
+                check_checker_pin(state["installed"])
                 with self._authorized(profile, source, state, clock, deadline):
                     return current
 
@@ -451,6 +463,7 @@ class Reader:
                 finally:
                     self._incident(profile, source)
                 candidate = self._installation(profile, policy["kit"], platform, files)
+                check_checker_pin(candidate)
                 pending = {"previous": state["installed"], "candidate": candidate,
                            "policy": policy_digest, "revision": policy["revision"], "status": "planned"}
                 state["pending"] = pending
@@ -460,6 +473,7 @@ class Reader:
                 require(pending["policy"] == policy_digest and pending["previous"] == state["installed"]
                         and candidate["grant"] == policy["kit"] and candidate["platform"] == platform,
                         "staged upgrade requires matching verified decision")
+                check_checker_pin(candidate)
                 files = None
 
             slot = self._slot(profile, candidate)

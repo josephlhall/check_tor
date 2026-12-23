@@ -52,7 +52,11 @@ For `authenticated kit update required`, reauthenticate the controller
 against the current independent page and run `python3.15 -ISB ./reader.pyz upgrade`
 with the matching interpreter. For an installed v2 kit the updated controller
 authenticates the existing slot and performs the upgrade directly under the
-same locks and incident checks. The old child cannot interpret v3. Subsequent
+same locks and incident checks. At the introduced kit revision the
+controller checks the measured checker fingerprint before selection,
+including on restart. A mismatch stops the upgrade. Verify the controller
+against the independent page and preserve the existing reader state.
+The old child cannot interpret v3. Subsequent
 upgrades use the authenticated installed checker. The command reports the
 active kit revision without
 fetching a Git tag or replacing the controller. Repeat `verify` for the release.
@@ -62,7 +66,9 @@ Supervised recovery remains separate.
 
 Run `python -B -m unittest -v release_lab.test_reader_cli` with
 `LAB_KIT_INPUTS` pointing to a measured plan whose checker includes the
-current controller. The fixture uses a disposable signed tag, a separate
+current controller. For the migration test, also set the SSH, Bolt and
+legacy checker inputs listed in [the integrated rehearsal](INTEGRATED.md#reproduce).
+The fixture uses a disposable signed tag, a separate
 `rehearsal-site` directory and a temporary home. Only the builder selects
 rehearsal mode. Its result is marked `TEST ONLY` and uses separate state.
 The fixture tests local HTTPS exchanges and a local object database.

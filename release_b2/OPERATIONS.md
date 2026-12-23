@@ -105,8 +105,9 @@ and installations, switch the staged observer and set `installed_grant`
 to the new signed envelope's SHA-384. With no pending work, review
 `ctl.change(activate=True, kit=signed_kit, locations=locations)`. The
 result must be v3 with identical releases and denials, an empty commitment
-list and a mandatory new kit. Check the receipt and both reader paths
-before the first covered history release. Use the existing material change
+list and a mandatory new kit. Wait for exact readback and a fresh receipt
+before directing users to the new controller on the independent page.
+Check both reader paths before the first covered history release. Use the existing material change
 resume procedure if interrupted. Keep the frozen coverage configuration
 through restarts, renewals, denials and generation changes.
 

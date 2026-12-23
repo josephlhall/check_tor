@@ -2,7 +2,7 @@
 
 The installed command is `python -I -B -m release_lab.watch observe-v1` in a
 protected environment. An authenticated controller may send exactly one
-canonical [observe-v1](CANDIDATE-02.md) or [observe-v2](BOLT.md) record on
+canonical [observe-v1](CANDIDATE-02.md) or `observe-v2` record on
 stdin, then EOF. The forced command stays the same. On success
 stdout contains only one canonical receipt. Both limits are 8,192 bytes, with
 no newline. Treat a nonzero exit, timeout, extra bytes or unavailable history

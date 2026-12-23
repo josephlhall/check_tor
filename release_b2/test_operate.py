@@ -139,8 +139,7 @@ class OperatorFixture(test_hosting.GitHubFixture):
 
 
 class Operations(OperatorFixture):
-    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT"), "requires measured Bolt")
-    def test_attended_activation_and_history_release(self):
+    def activate_history(self):
         from release_lab import bolt_rehearsal
 
         first = self.initial_release()
@@ -152,6 +151,45 @@ class Operations(OperatorFixture):
         self.assertEqual(activated["commitments"], [])
         self.version, self.release = "v2.0.0", None
         self.now += 120
+        return dict(self.options, bolt_tool=Path(os.environ["LAB_GIT_BOLT"]))
+
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_BOLT_SHA384"),
+                         "requires LAB_GIT_BOLT and LAB_BOLT_SHA384")
+    def test_resume_covered_draft_without_review_tree(self):
+        from release_lab import bolt
+
+        args = self.activate_history()
+        git = self.g.git
+        with patch.object(operate, "_confirm", wraps=operate._confirm) as confirm, \
+                patch.object(channel, "_exchange", return_value=b"{}"), \
+                self.assertRaisesRegex(p.Indeterminate, "observation"):
+            self.controller().release(self.version, git.commit, git.signer, 12, 2, **args)
+        self.assertFalse(Path(confirm.call_args.kwargs["review_tree"]).exists())
+        self.assertTrue(self.pending())
+        ctl = self.controller()
+        saved = ctl.pub.reservation()
+        before = ctl.pub.archived_batch(3)
+        selected = (3, saved["policy_digest"], self.version, git.commit, git.signer)
+        del args["signing_key"]
+        args.update(run_id=12, attempt=2)
+        counts = self.keys.call_count, self.prompt.call_count
+        with self.assertRaisesRegex(p.PublicationError, "intent"):
+            ctl.resume_release(*selected, **dict(args, notes="changed"))
+        self.assertTrue(self.release["draft"])
+        self.now += 240
+        with patch.object(bolt, "sign", side_effect=AssertionError("signed again")):
+            result = self.controller().resume_release(*selected, **args)
+        self.assertFalse(self.release["draft"])
+        self.assertFalse(self.pending())
+        self.assertEqual(before, self.controller().pub.archived_batch(3))
+        self.assertEqual(counts, (self.keys.call_count, self.prompt.call_count))
+        self.assertEqual(len(result["commitments"]), 1)
+
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_BOLT_SHA384"),
+                         "requires LAB_GIT_BOLT and LAB_BOLT_SHA384")
+    def test_attended_activation_and_history_release(self):
+        g = self.g
+        args = self.activate_history()
         # Inspect the very checkout shown during approval. A change while
         # the prompt is open must stop the release before a tag is created.
         trees = []
@@ -169,7 +207,6 @@ class Operations(OperatorFixture):
         self.prompt.side_effect = inspect
         self.output.truncate(0)
         self.output.seek(0)
-        args = dict(self.options, bolt_tool=Path(os.environ["LAB_GIT_BOLT"]))
         with self.assertRaisesRegex(ValueError, "checkout is dirty"):
             self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2, **args)
         self.assertFalse(trees[0].exists())
@@ -434,7 +471,8 @@ class Operations(OperatorFixture):
 class Replacement(OperatorFixture):
     generation = 2
 
-    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT"), "requires measured Bolt")
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_BOLT_SHA384"),
+                         "requires LAB_GIT_BOLT and LAB_BOLT_SHA384")
     def test_check_covered_replacement_before_reservation(self):
         from release_lab import bolt, recovery
 

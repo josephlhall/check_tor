@@ -242,7 +242,8 @@ signature. For example, a rehearsal of `v1.12.0` uses
    on the local tag and fresh retrieval of the draft and published release.
    After checking the tag, sign its separate history record once under the
    dedicated namespace using the same release key. Verify both signatures
-   and recompute the reviewed expectation before reserving publication.
+   and check the signed companion against the digest approved during
+   review before reserving publication.
 2. **Reserve the signed decision.** Bind the project, version, authorized signer,
    exact tag and direct commit IDs to the independent release policy. Confirm
    the signed policy and effective deadline match the reviewed decision. Preserve

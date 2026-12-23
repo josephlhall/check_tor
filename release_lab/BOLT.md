@@ -103,7 +103,9 @@ safety of running it. There is no SHA-256 snapshot or Git hash migration.
    array in `observer.json`. Pin the planned activation revision in
    `Trust.activation` and the introduction. Pin the exact archive, checker,
    file-ID URL and new kit revision. Keep them available independently of
-   GitHub. Explain when to switch and what refusal looks like.
+   GitHub. Stage the instructions with a clear switch time. If a renewal or
+   other decision takes the planned revision, update the activation pins,
+   rebuild the controllers and verify their new fingerprints before proceeding.
 2. Stage the upgraded observer and verifier separately. Establish the
    updated service measurement under supervision. Verify the previous
    approval still works on the old installation. A newer installed kit
@@ -115,7 +117,9 @@ safety of running it. There is no SHA-256 snapshot or Git hash migration.
    above the old offer. Keep the generation, releases and denials unchanged.
    Require an empty reference list, exact anonymous readback and a fresh
    receipt. Resume only the exact reservation if interrupted. Never publish
-   a v2 fallback. Confirm first use and a returning reader's upgrade before
+   a v2 fallback. Only after readback and receipt confirmation, publish the
+   independent installation page with the matching controller fingerprints
+   and tell readers to switch. Confirm first use and a returning reader's upgrade before
    reviewing the first new release in a separate session.
 4. An enrolled reader uses the newly authenticated controller's `upgrade`
    with its existing state. The controller reauthenticates the old kit,

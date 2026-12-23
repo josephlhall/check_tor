@@ -93,8 +93,10 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
             self.assertEqual(exit_code.exception.code, 2)
             run.assert_not_called()
 
-    @unittest.skipUnless(os.environ.get("LAB_KIT_INPUTS") and os.environ.get("LAB_GIT_BOLT"),
-                         "requires measured Bolt and kit inputs")
+    @unittest.skipUnless(all(os.getenv(name) for name in (
+        "LAB_KIT_INPUTS", "LAB_SSH_KEYGEN", "LAB_GIT_BOLT", "LAB_BOLT_SHA384",
+        "LAB_LEGACY_CHECKER", "LAB_LEGACY_SHA384")),
+        "requires measured SSH, kit, Bolt and legacy inputs (see INTEGRATED.md)")
     def test_history_command_with_measured_kit_and_ordinary_state(self):
         from . import bolt, bolt_rehearsal, integrated
 
@@ -102,10 +104,13 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
         plan = kits.read_plan(os.environ["LAB_KIT_INPUTS"])
         now = int(time.time()) - 600
         with patch.object(r, "START", now):
-            site = integrated.Generation(folder, "quince", 1, plan, now)
+            site = integrated.Generation(folder, "quince", 1, bolt_rehearsal.legacy_plan(plan), now)
             first = site.release()
         (folder / ".release-rehearsal").mkdir(mode=0o700)
-        bolt_rehearsal._introduce(site, first, ".release-rehearsal")
+        old = bolt_rehearsal._introduce(site, first, ".release-rehearsal")
+        original = site.git.remote
+        self.assertEqual(old.checkout("v1.0.0", original, folder / "old", now + 20),
+                         first["releases"][0])
         activated = bolt_rehearsal._activate(site, first, plan, now + 60)
         pins = site.checkpoint(activated)
         intro = installed_reader.PublicIntroduction(
@@ -116,23 +121,46 @@ with patch.object(os, "confstr", side_effect=[value]), patch.object(
             raw, site.reference.profile, site.anchor, c.encode(activated["kit"]),
             kits.Introduction("quince", site.platform, trust.profile_sha384, pins.archive_sha384, 2))
         app = folder / "reader.pyz"
+        with self.assertRaisesRegex(ValueError, "reader introduction mismatch"):
+            reader_cli.build(app, verified, trust, replace(intro, checker_sha384="0" * 96),
+                             rehearsal=True)
         reader_cli.build(app, verified, trust, intro, rehearsal=True)
         with zipfile.ZipFile(app) as archive:
             self.assertTrue({"ssh", "git-bolt"}.isdisjoint(archive.namelist()))
         policy = bolt_rehearsal._release(site, "v2.0.0", now + 120)
         fixture = folder / "rehearsal-site"
         shutil.copytree(site.public, fixture / "public")
-        shutil.copytree(site.git.remote, fixture / "repository")
+        shutil.copytree(original, fixture / "repository")
 
-        def run(*args):
+        def run(*args, home=folder):
             return subprocess.run([sys.executable, "-ISB", app, *args], cwd=folder,
-                                  env=dict(HOME=str(folder), PATH="/usr/bin:/bin",
+                                  env=dict(HOME=str(home), PATH="/usr/bin:/bin",
                                            LAB_GIT_BOLT="/does-not-exist"),
                                   capture_output=True, text=True, timeout=120)
 
+        # Before activation is visible, neither an upgrade nor first use
+        # may silently select the original kit.
+        slot = fixture / "public" / numbered.slot(2)
+        slot.rename(folder / "withheld")
+        fresh = folder / "new-home"
+        fresh.mkdir()
+        early = run("first", "v1.0.0", folder / "early", home=fresh)
+        self.assertIn("missing or invalid object", early.stderr)
+        self.assertNotEqual(early.returncode, 0)
+        self.assertFalse((folder / "early").exists())
+        self.assertIn("missing or invalid object", run("upgrade").stderr)
+        (folder / "withheld").rename(slot)
         upgraded = run("upgrade")
         self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
         self.assertIn("revision 2", upgraded.stdout)
+        legacy = run("verify", "v1.0.0", folder / "legacy")
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertEqual(legacy.stdout.strip(), "TEST ONLY quince v1.0.0 " + first["releases"][0]["commit"])
+        (fixture / "repository").rename(folder / "original")
+        shutil.copytree(site.git.remote, fixture / "repository")
+        enrolled = run("first", "v2.0.0", folder / "fresh", home=fresh)
+        self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
+        self.assertEqual(enrolled.stdout.splitlines()[-1], "TEST ONLY HISTORY quince v2.0.0 " + site.git.commit)
         result = run("verify", "v2.0.0", folder / "history")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "TEST ONLY HISTORY quince v2.0.0 " + site.git.commit)

@@ -24,7 +24,16 @@ with a private local output path. Export that absolute path as
 `LAB_LEGACY_CHECKER` and the independently approved archive's lowercase
 SHA-384 as `LAB_LEGACY_SHA384`. Check the historical code before executing
 it. No signing material belongs in either archive. A missing input stops
-the integrated run.
+the integrated run. A skipped fixture means qualification is incomplete.
+
+Keep the measured ZIP and its provenance as a separate qualification input.
+An extracted repository can use this archive directly without the old Git
+history. The trial archive from the commit above had SHA-384
+`285759b6a4473b256a8508afb3c8845d456d4e05ffb7fa8285150d5f6dc19c36ceb14e123de8b581fc9786fcd69b17a8`.
+Verify the retained bytes against the independent record before use.
+If a rebuilt ZIP differs, check its exact member list and contents against
+the authenticated historical source and approve its own measurement
+before executing it.
 
 Run all six commands below with new disposable authorities. Repeat the
 runtime checks on macOS arm64 CPython 3.15 and Linux x86-64 with Debian
@@ -51,10 +60,10 @@ temporary directory. Discard that rehearsal and restart with new identities.
 
 | Case | Expected outcome |
 | --- | --- |
-| B01 | The actual old checker accepts the original release and refuses v3. An independent floor blocks a hidden activation. A returning reader survives interrupted staging and selection. A fresh reader reports ordinary verification for the original release. |
+| B01 | The actual old checker accepts the original release and refuses v3. An independent floor blocks a hidden activation. A returning reader rejects inconsistent checker pins before and after interruptions, then resumes with the correct pins. A fresh reader reports ordinary verification for the original release. |
 | B02 | A lost receipt leads to exact retry. A reader skipping activation goes directly to the capable kit and verifies history and the delivered files. |
 | B03 | A quiet renewal reuses the references. A later release with missing or substituted evidence leaves an intervening denial in force across restart and replay. |
-| B04 | An authenticated Stop prevents use. A signed replacement rehosts exact companions, retains a denial and permits another retained release through its new K1. |
+| B04 | An authenticated Stop prevents use. A signed replacement rehosts exact companions, retains a denial and permits another retained release through its new K1. Both fresh and recovered readers verify the new release and recognize the original legacy release. |
 | I01 | A lost upload reply is reconciled. A fresh receipt precedes promotion. Public first use selects the exact signed checkout. |
 | I02 | One approval survives a delayed write, a controller restart and a lost receipt. The guided retry confirms the same reservation. A second new reader uses the unchanged introduction for R2. |
 | I03 | Hiding the second timestamp can conceal the third from a clean reader. An independent third-revision requirement reaches the denial directly. |

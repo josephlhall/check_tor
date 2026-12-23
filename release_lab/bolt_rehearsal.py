@@ -15,9 +15,16 @@ from .test_kits import fixture_package
 
 
 def _input(name, digest, provenance):
+    for variable in (name, digest):
+        c.require(bool(os.getenv(variable)), f"missing measured rehearsal input {variable}")
     path = Path(os.environ[name])
     c.require(path.is_absolute(), "absolute measured rehearsal input required")
     return kits.MeasuredInput(path, os.environ[digest], provenance, "see distribution")
+
+
+def legacy_plan(plan):
+    checker = _input("LAB_LEGACY_CHECKER", "LAB_LEGACY_SHA384", "pre-transition reader")
+    return dict(plan, inputs=dict(plan["inputs"], checker=checker))
 
 
 def _introduce(site, policy, name):
@@ -75,7 +82,21 @@ def _activate(site, first, plan, now):
 
 
 def _migrate(site, now):
+    def check_mismatch(when):
+        # Direct callers may supply inconsistent pins that the public
+        # builder rejects. Keep the old selection even when resuming.
+        intro = site.introduction
+        site.introduction = replace(intro, checker_sha384="0" * 96)
+        try:
+            client = site.reader()
+            refused(lambda: client.upgrade(when), "independent checker pin mismatch")
+            state = client.reader._load()
+            c.require(state["installed"]["grant"]["body"]["revision"] == 1, "wrong kit selected")
+        finally:
+            site.introduction = intro
+
     for index, point in enumerate(("after_staging", "after_switch")):
+        check_mismatch(now + 10 * index)
         client = site.reader()
         upgrade = client.reader.upgrade
 
@@ -86,7 +107,7 @@ def _migrate(site, now):
         with patch.object(client.reader, "upgrade",
                           side_effect=lambda *args: upgrade(*args, checkpoint=interrupt)):
             try:
-                client.upgrade(now + 10 * index)
+                client.upgrade(now + 10 * index + 5)
             except InterruptedError as error:
                 c.require(str(error) == point, "unexpected interruption")
             else:
@@ -94,6 +115,7 @@ def _migrate(site, now):
         state = client.reader._load()
         c.require(state["installed"]["grant"]["body"]["revision"] == 1 and state["pending"]
                   and state["policy"]["kind"] == "policy-v3", "wrong migration state")
+    check_mismatch(now + 20)
     c.require(site.reader().upgrade(now + 30) == 2, "direct migration failed")
 
 
@@ -122,7 +144,7 @@ def _release(site, version, now, *, interrupt=False):
     return result
 
 
-def _replace(generation, site, previous, now):
+def _replace(generation, site, previous, original, now):
     project = site.profile["project"]
     new = generation(site.root, project, 2, site.plan, now, coverage=site.coverage,
                      version="v4.0.0", retained_signers=(site.git.signer,))
@@ -151,6 +173,14 @@ def _replace(generation, site, previous, now):
     c.require(new.pub.resume(now + 5, git) == first, "replacement publication")
     result = new.reader().recover(site.reference, (step,), new.checkpoint(first), now + 20)
     c.require((result["generation"], result["kit"]) == (2, 1), "replacement activation")
+    # A new reader starts at the replacement's R1/K1. Both it and the
+    # recovered reader must report history only for covered rows.
+    fresh = _introduce(new, first, "fresh-replacement")
+    for label, reader in (("fresh", fresh), ("recovered", new.reader())):
+        latest = reader.checkout(git.version, git.remote, site.root / (label + "-latest"), now + 25)
+        c.require(latest == dict(entry, history=True), "replacement proof mismatch")
+        legacy = reader.checkout(V1, original, site.root / (label + "-legacy"), now + 30)
+        c.require(legacy == first["releases"][0], "replacement mislabeled legacy release")
     retained = new.reader().checkout("v3.0.0", site.git.remote, site.root / "restored", now + 40)
     c.require(retained == dict(previous["releases"][-1], history=True), "retained proof mismatch")
     refused(lambda: new.reader().checkout(V2, site.git.remote, site.root / "denied", now + 60),
@@ -159,9 +189,7 @@ def _replace(generation, site, previous, now):
 
 def exercise_history(generation, root, project, plan, cases):
     root.mkdir()
-    old_checker = _input("LAB_LEGACY_CHECKER", "LAB_LEGACY_SHA384", "pre-transition reader")
-    old_plan = dict(plan, inputs=dict(plan["inputs"], checker=old_checker))
-    site = generation(root, project, 1, old_plan, r.START)
+    site = generation(root, project, 1, legacy_plan(plan), r.START)
     first = site.release()
     old = _introduce(site, first, "reader")
     _introduce(site, first, "late")
@@ -226,7 +254,7 @@ def exercise_history(generation, root, project, plan, cases):
     (site.public / "stop.json").write_bytes(site.owner.stop)
     refused(lambda: site.reader().checkout("v3.0.0", site.git.remote, dest, now + 120),
             "retired generation")
-    _replace(generation, site, third, now + 180)
+    _replace(generation, site, third, original, now + 180)
     cases["B04"] = "Stop and G2/K1 replacement retained V2 denial and usable V3 history"
     return dict(identity=r.H(site.reference.profile), companion_bytes=len(raw),
                 policy_bytes=len(c.encode(third)), kit_bytes=third["kit"]["body"]["assets"][0]["size"])
