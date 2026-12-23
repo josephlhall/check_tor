@@ -99,6 +99,40 @@ incident evidence before continuing. The latest recorded decision can be
 expired. Use `ctl.pub.active(int(time.time()))` with Python's `time` module
 to check its local lifetime. This alone does not establish permission.
 
+## Prepare an attended offline session
+
+Stage the entire session before disconnecting the signing or recovery host.
+The operator should be able to copy commands from a local plain-text runbook
+into a local terminal and complete every offline checkpoint from those
+instructions.
+
+1. **Prepare the helper and runbook.** Package the reviewed helper, its
+   required runtime inputs, and one text file with the exact commands in
+   order. Include the working directory, expected prompts and success
+   messages, media connection and remount steps, and what to preserve if
+   interrupted. Identify which steps change state and what the operator must
+   verify and approve before running them. Keep site-specific instructions
+   and output paths outside the repository.
+2. **Verify on the destination before disconnecting.** Transfer the files
+   over an authenticated path. Check the complete SHA-384 digests against
+   expected values obtained through a trusted reference separate from the
+   transferred files. Run a preflight with disposable materials. Open the
+   verified text file in a local editor and confirm the commands can be copied
+   from it with the network unavailable.
+3. **Check readiness offline.** Disconnect the host and use its local
+   console. Follow the runbook's read-only checks for disconnection, the
+   intended media, pinned inputs and destination readiness. Resolve any
+   discrepancy before unlocking keys or writing files. Enter secrets only at
+   the expected hidden prompts. Approve only the exact operation and inputs
+   reviewed for the session.
+4. **Verify the result before reconnecting.** Follow the operation's separate
+   verification step. For media backups, physically unplug and remount the
+   copy before testing recovery. If a write may have started and the
+   operation stops, preserve the outputs and reconcile them before any retry.
+   Eject and physically disconnect offline key media before restoring
+   connectivity. If a handoff is required, identify the exact public output
+   authorized for transfer and verify it again at the destination.
+
 ## Activate history verification
 
 Only after separate authorization, follow the [cutover checklist](../release_lab/BOLT.md#activate-once-separately-from-a-release).
