@@ -27,6 +27,19 @@ synthetic examples. Avoid unexplained downstream project/study names and private
 links, paths, or operational details. Preserve historical methods and distinguish
 observations from proposed experiments.
 
+This repository is public. Before previewing and again before posting or
+editing an issue or pull request, review the full title, body, comments you
+plan to add, links, and attachments for private details. Include only what
+a contributor needs to understand, reproduce, or verify the work. Describe
+roles, supported platforms, and sanitized results. Keep personal circumstances,
+device names and counts, infrastructure identifiers, key custody arrangements,
+and private recovery instructions out of public records.
+
+Check what details reveal in combination, including text carried over from
+earlier drafts. Use synthetic examples where possible. If a sensitive detail
+seems essential, omit it and ask the maintainer privately before including it.
+Edits cannot reliably recall information already published.
+
 The sole maintainer controls the source and release infrastructure. The goal
 of post-quantum release signing is to let users authenticate a chosen release
 independently of GitHub before running its code. Follow `RELEASING.md` for
