@@ -100,6 +100,8 @@ def _read_origins(profile):
 
 def _object_limit(role, name):
     if role == "routine":
+        if _match(r"[0-9a-f]{96}\.bolt", name):
+            return 65536
         _require(_match(_METADATA, name), "noncanonical Native metadata name")
         return MAX_METADATA
     _require(type(name) is str and name == "stop.json", "noncanonical Native stop name")

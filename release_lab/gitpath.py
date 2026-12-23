@@ -55,7 +55,7 @@ def _entry(project, entry):
              "authorized key must be a hybrid SSH public key")
 
 
-def _command(program, args, cwd, home, *, data=None, action=None):
+def _command(program, args, cwd, home, *, data=None, action=None, timeout=30):
     _require(Path(program).is_absolute(), "an absolute trusted tool path is required")
     env = {
         "HOME": str(home),
@@ -65,6 +65,7 @@ def _command(program, args, cwd, home, *, data=None, action=None):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_NO_LAZY_FETCH": "1",
         "GIT_ATTR_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ALLOW_PROTOCOL": "",
@@ -72,7 +73,7 @@ def _command(program, args, cwd, home, *, data=None, action=None):
     try:
         result = subprocess.run(
             [str(program), *map(str, args)], cwd=cwd, env=env,
-            input=data, capture_output=True, timeout=30, check=False,
+            input=data, capture_output=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise GitRejected("could not run trusted tool") from error
@@ -118,8 +119,8 @@ def _copy_file(source, destination):
         shutil.copyfileobj(src, dst)
 
 
-def _snapshot_source(repo, target, name):
-    """Import objects and the exact tag ref without running Git in the source."""
+def _snapshot_objects(repo, target):
+    """Import only regular object files without running Git in the source."""
     source = _directory(repo)
     if os.path.lexists(repo / ".git"):
         source = _directory(repo / ".git")
@@ -136,6 +137,12 @@ def _snapshot_source(repo, target, name):
         for part in _directory(packs).iterdir():
             if _PACK.fullmatch(part.name):
                 _copy_file(part, target / "objects" / "pack" / part.name)
+    return source
+
+
+def _snapshot_source(repo, target, name):
+    """Import objects and the exact tag ref without running Git in the source."""
+    source = _snapshot_objects(repo, target)
     tags = source / "refs" / "tags"
     loose = tags / name
     if os.path.lexists(loose):
@@ -198,11 +205,27 @@ def _prepare_inputs(private, project, entry, revocation):
     return allowed, ["-r", copied]
 
 
+def _materialize(work, commit_oid, home):
+    _git(work, home, "checkout", "--no-recurse-submodules", "--detach", commit_oid, "--")
+    _clean_detached(work, commit_oid, home)
+
+
+def _clean_detached(work, commit_oid, home):
+    _require(_git(work, home, "rev-parse", "--verify", "HEAD")
+             == commit_oid.encode("ascii") + b"\n", "checkout resolved a different commit")
+    _require((work / ".git" / "HEAD").read_text() == commit_oid + "\n",
+             "checkout must be detached")
+    _require(not _git(work, home, "status", "--porcelain=v1", "--untracked-files=all"),
+             "checkout is dirty")
+
+
 def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path, *,
-             revocation: tuple[Path, str] | None = None) -> None:
+             revocation: tuple[Path, str] | None = None, bolt_check=None) -> None:
     """Install the already authorized commit in a new destination after verification.
 
     If policy requires a KRL, supply its independently authenticated SHA-256.
+    For covered releases, check history after the tag signature passes and
+    compare the materialized files before they leave private staging.
     The destination parent and the SSH verifier must be trusted local inputs.
     """
     _entry(project, entry)
@@ -236,13 +259,11 @@ def checkout(repo: Path, destination: Path, project: str, entry: dict, ssh: Path
                 "-Y", "verify", "-f", allowed, "-I", f"release@{project}",
                 "-n", "git", "-s", signature, *revoke_args,
             ], work, private, data=signed)
-            _git(work, private, "checkout", "--no-recurse-submodules", "--detach", commit_oid, "--")
-            _require(_git(work, private, "rev-parse", "--verify", "HEAD")
-                     == commit_oid.encode("ascii") + b"\n", "checkout resolved a different commit")
-            _require((work / ".git" / "HEAD").read_text() == commit_oid + "\n",
-                     "checkout must be detached")
-            _require(not _git(work, private, "status", "--porcelain=v1", "--untracked-files=all"),
-                     "checkout is dirty")
+            if bolt_check is not None:
+                bolt_check.history(work, commit_oid, private)
+            _materialize(work, commit_oid, private)
+            if bolt_check is not None:
+                bolt_check.files(work, commit_oid, private)
             _require(not os.path.lexists(destination), "checkout destination already exists")
             work.rename(destination)
     except (OSError, TypeError) as error:

@@ -40,6 +40,18 @@ class Trust:
     stop_origin: str
     kit_origin: str
     resolvers: tuple[str, str] = local_peer.RESOLVERS
+    coverage: tuple[str, ...] | None = None
+    activation: int = 1
+    introduction: "PublicIntroduction | None" = None
+
+    @classmethod
+    def unpack(cls, fields):
+        values = dict(fields, resolvers=tuple(fields["resolvers"]))
+        if values.get("coverage") is not None:
+            values["coverage"] = tuple(values["coverage"])
+        if values.get("introduction") is not None:
+            values["introduction"] = PublicIntroduction(**values["introduction"])
+        return cls(**values)
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,10 @@ class Authority:
     trust: Trust
 
     def checked(self):
+        c.integer(self.trust.activation)
+        if self.trust.introduction:
+            c.integer(self.trust.introduction.minimum_kit)
+            c.integer(self.trust.introduction.minimum_revision)
         c.require(r.H(self.profile_raw) == self.trust.profile_sha384, "independent profile pin")
         profile = r.profile(self.profile_raw, c.digest(self.profile_raw), self.trust.project, self.anchor)
         for field in ("git_origin", "metadata_origin", "stop_origin", "kit_origin"):
@@ -105,6 +121,20 @@ class PublicIntroduction:
     url: str
     checker_sha384: str
 
+    def check_upgrade(self, profile, policy, platform):
+        # A later offline grant may supersede this exact kit. At the
+        # introduced revision require the same archive and file-ID pins.
+        grant = policy["kit"]["body"]
+        c.require(grant["revision"] >= self.minimum_kit, "below independent kit floor")
+        if grant["revision"] == self.minimum_kit:
+            for location, asset in zip(policy["locations"], grant["assets"]):
+                if location["platform"] == platform:
+                    url = native.kit_url(profile["kit_origin"], location["file_id"])
+                    c.require((asset["sha384"], url) == (self.archive_sha384, self.url),
+                              "independent upgrade pins")
+                    return
+            raise ValueError("missing introduced platform")
+
     def select(self, current):
         c.integer(self.minimum_revision)
         c.require(current.policy["revision"] >= self.minimum_revision, "below introduction floor")
@@ -123,16 +153,24 @@ class _Channels:
         # to a local mirror after a failed network request.
         public = transport.https if folder is None else local_peer.transport(folder, self.profile)
         self.native = native.AnonymousReader(self.profile, public)
-        self.objects = numbered.Numbered(self.profile, self.native.get, floor)
+        self.coverage = authority.trust.coverage
+        self.introduction = authority.trust.introduction
+        if self.introduction:
+            floor = max(floor, self.introduction.minimum_revision)
+        self.objects = numbered.Numbered(self.profile, self.native.get,
+                                         max(floor, authority.trust.activation),
+                                         require_history=self.coverage is not None)
         self.incidents = evidence.Reader(self.profile, authority.trust.resolvers,
                                          self.native.notice, exchange=public)
 
     def source(self, platform):
         def executable(files, grant):
-            kits._installed_files(kits.from_members(self.profile, platform, files, grant, self.anchor))
+            kits._installed_files(kits.from_members(self.profile, platform, files, grant, self.anchor,
+                                                    coverage=self.coverage))
         return upgrades.Source(self.profile["metadata_origin"], self.objects,
                                self.incidents.read_incidents, self.native.download,
-                               self.profile["git_origin"], executable)
+                               self.profile["git_origin"], executable, self.native.get,
+                               self.introduction)
 
 
 def _clock(now, started):
@@ -186,7 +224,7 @@ class InstalledReader:
         self.public_folder = None if public_folder is None else Path(public_folder).absolute()
         self.authority, self.platform = authority, platform
         self.profile = authority.checked()
-        self.reader = upgrades.Reader(self.home, self.profile["project"])
+        self.reader = upgrades.Reader(self.home, self.profile["project"], coverage=authority.trust.coverage)
 
     @contextmanager
     def _session(self):
@@ -199,6 +237,9 @@ class InstalledReader:
 
     def _run(self, verified, method, now, started, **parameters):
         trust = {**asdict(self.authority.trust), "resolvers": list(self.authority.trust.resolvers)}
+        if trust["coverage"] is None:
+            # Preserve the original child protocol for genuine v2 installations.
+            del trust["coverage"], trust["activation"], trust["introduction"]
         request = c.encode(dict(method=method, now=now, started=started,
                                 home=str(self.home),
                                 public_folder=None if self.public_folder is None else str(self.public_folder),
@@ -220,7 +261,8 @@ class InstalledReader:
         with tempfile.TemporaryDirectory(prefix="release-lab-preflight-") as root:
             try:
                 current = enrollment.decision(self.profile, self.authority.anchor, channel.objects,
-                                              clock(), Path(root), transitions=transitions)
+                                              clock(), Path(root), transitions=transitions,
+                                              coverage=self.reader.coverage)
                 return self._verify_kit(channel, checkpoint, current, clock)
             finally:
                 self.reader._incident(self.profile, channel.source(self.platform))
@@ -234,6 +276,7 @@ class InstalledReader:
             kits.Introduction(self.reader.project, self.platform, intro.authority,
                               intro.package, checkpoint.minimum_kit),
         )
+        c.require(kits.coverage_pins(verified.files) == self.reader.coverage, "kit coverage mismatch")
         c.require(r.H(verified.files["checker"]) == checkpoint.checker_sha384,
                   "independent checker pin mismatch")
         return verified
@@ -250,7 +293,8 @@ class InstalledReader:
                 try:
                     current = enrollment.decision(
                         self.profile, self.authority.anchor, channel.objects,
-                        self.reader._time(None, clock), self.reader.cache(self.profile))
+                        self.reader._time(None, clock), self.reader.cache(self.profile),
+                        coverage=self.reader.coverage)
                     selected = introduction.select(current)
                     verified = self._verify_kit(channel, selected, current, clock)
                 finally:
@@ -291,14 +335,32 @@ class InstalledReader:
     def checkout(self, version, repo, destination, now):
         started = monotonic_ns()
         with self._session():
-            return self._run(self._selected(_clock(now, started)), "checkout", now, started,
+            verified = self._selected(_clock(now, started))
+            c.require(kits.coverage_pins(verified.files) == self.reader.coverage,
+                      "authenticated kit update required")
+            intro = self.authority.trust.introduction
+            if intro:
+                c.require(verified.revision >= intro.minimum_kit, "authenticated kit update required")
+                if verified.revision == intro.minimum_kit:
+                    c.require(r.H(verified.files["checker"]) == intro.checker_sha384,
+                              "independent checker pin mismatch")
+            return self._run(verified, "checkout", now, started,
                              version=version, repo=str(Path(repo).absolute()),
                              destination=str(Path(destination).absolute()))
 
     def upgrade(self, now):
         started = monotonic_ns()
         with self._session():
-            return self._run(self._selected(_clock(now, started)), "upgrade", now, started)
+            clock = _clock(now, started)
+            verified = self._selected(clock)
+            if self.reader.coverage is not None and kits.coverage_pins(verified.files) is None:
+                # Only the independently introduced controller understands both
+                # layouts. Never ask the installed legacy child to parse v3.
+                channel = _Channels(self.authority, self.public_folder)
+                return self.reader.upgrade(self.profile, self.authority.anchor,
+                                           channel.source(self.platform), clock, self.platform)
+            c.require(kits.coverage_pins(verified.files) == self.reader.coverage, "kit coverage mismatch")
+            return self._run(verified, "upgrade", now, started)
 
     def mark_restored(self):
         with self._session():
@@ -327,7 +389,7 @@ class InstalledReader:
                     c.require(ending == self.profile, "incomplete or incorrect recovery path")
                 else:
                     c.require(prior.pin == self.authority.reference().pin, "missing recovery transition")
-                    recovery._reconstruct(old, reconstruction, state, now)
+                    recovery._reconstruct(old, reconstruction, state, now, coverage=self.reader.coverage)
                 recovery._require_independent_checker(
                     self.reader, prior.pin, old, self.profile, self.authority.anchor, steps,
                     independent_checker=True,
@@ -350,7 +412,8 @@ def _activate_public(reader, channel, platform, selection, clock, until):
         try:
             now = reader._time(None, clock)
             c.require(now < until, "public enrollment expired")
-            current = enrollment.decision(profile, anchor, channel.objects, now, cache)
+            current = enrollment.decision(profile, anchor, channel.objects, now, cache,
+                                          coverage=reader.coverage)
             selection.confirm(current, platform, clock())
             files = enrollment.download_package(profile, anchor, current.policy, platform, source.package)
         finally:
@@ -369,11 +432,16 @@ def _serve(request):
     trust = request["trust"]
     ref = _reference_from(request["authority"])
     authority = Authority(ref.profile, ref.anchor,
-                          Trust(**{**trust, "resolvers": tuple(trust["resolvers"])}))
+                          Trust.unpack(trust))
     platform = request["platform"]
     folder = request["public_folder"]
     parent = None if folder is None else Path(folder)
-    reader = upgrades.Reader(Path(request["home"]), authority.trust.project)
+    reader = upgrades.Reader(Path(request["home"]), authority.trust.project,
+                             coverage=authority.trust.coverage)
+    if reader.coverage is not None:
+        root = Path(os.environ["LAB_SSH_KEYGEN"]).parent
+        c.require(kits.coverage_pins({"dep-coverage": (root / "coverage.json").read_bytes()})
+                  == reader.coverage, "checker coverage mismatch")
     if method == "public":
         selection = _Selection(**params["selection"])
         channel = _Channels(authority, parent, selection.revision)
@@ -386,7 +454,8 @@ def _serve(request):
     if method == "checkout":
         return reader.verify(profile, anchor, source, clock, params["version"],
                              repo=Path(params["repo"]), destination=Path(params["destination"]),
-                             ssh=Path(os.environ["LAB_SSH_KEYGEN"]))
+                             ssh=Path(os.environ["LAB_SSH_KEYGEN"]),
+                             bolt_tool=os.environ.get("LAB_GIT_BOLT"))
     if method == "upgrade":
         return reader.upgrade(profile, anchor, source, clock, platform)
     c.require(checkpoint is not None, "unsupported installed reader operation")
@@ -401,7 +470,8 @@ def _serve(request):
         try:
             when = clock()
             current = enrollment.decision(profile, anchor, channel.objects, when, Path(root),
-                                          transitions=tuple(step.checkpoint for step in steps))
+                                          transitions=tuple(step.checkpoint for step in steps),
+                                          coverage=reader.coverage)
             intro = checkpoint.confirm(current, platform, when)
         finally:
             reader._incident(profile, source)

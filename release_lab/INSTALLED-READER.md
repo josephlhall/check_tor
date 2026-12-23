@@ -1,7 +1,8 @@
 # Installed reader
 
-The candidate [reader command](reader_cli.py) combines first enrollment and
-verification of a selected version. No public reader is available yet.
+The [reader command](reader_cli.py) combines first enrollment and
+verification of a selected version. The [history transition](BOLT.md)
+requires a new independently authenticated controller before activation.
 The [user procedure](../README.md#verify-a-release-before-running-it)
 assumes a current independent installation page. The lab exercises the same
 controller with disposable inputs.
@@ -22,7 +23,12 @@ sha384 = build("reader.pyz", verified, trust, introduction)
 
 This produces one Python application per platform and Python minor version.
 It contains the bootstrap controller, dependencies, profile, root and pins.
-The SSH helper comes from the authenticated kit selected during enrollment.
+Both SSH and, for history-capable kits, Git Bolt come from the selected
+authenticated kit. For v3 set `Trust.coverage` to the independent tuple of
+legacy hashes, `Trust.activation` to the first mandatory revision in this
+generation, and the introduction to the current revision, kit and exact pins.
+The builder embeds the introduction for upgrades too. For a v3 replacement
+starting at R1 set the activation floor to one and retain the legacy hashes.
 Keep signer material out of every input. Review the final bytes and record
 the printed or returned digest independently before distributing the file.
 
@@ -44,8 +50,15 @@ Use `verify` after enrollment, even when fetching the tag failed. Preserve
 the reader state for supervised recovery if enrollment is uncertain.
 For `authenticated kit update required`, reauthenticate the controller
 against the current independent page and run `python3.15 -ISB ./reader.pyz upgrade`
-with the matching interpreter. This invokes the installed checker under the
-same locks and incident checks. It reports the active kit revision without
+with the matching interpreter. For an installed v2 kit the updated controller
+authenticates the existing slot and performs the upgrade directly under the
+same locks and incident checks. At the introduced kit revision the
+controller checks the measured checker fingerprint before selection,
+including on restart. A mismatch stops the upgrade. Verify the controller
+against the independent page and preserve the existing reader state.
+The old child cannot interpret v3. Subsequent
+upgrades use the authenticated installed checker. The command reports the
+active kit revision without
 fetching a Git tag or replacing the controller. Repeat `verify` for the release.
 Supervised recovery remains separate.
 
@@ -53,7 +66,9 @@ Supervised recovery remains separate.
 
 Run `python -B -m unittest -v release_lab.test_reader_cli` with
 `LAB_KIT_INPUTS` pointing to a measured plan whose checker includes the
-current controller. The fixture uses a disposable signed tag, a separate
+current controller. For the migration test, also set the SSH, Bolt and
+legacy checker inputs listed in [the integrated rehearsal](INTEGRATED.md#reproduce).
+The fixture uses a disposable signed tag, a separate
 `rehearsal-site` directory and a temporary home. Only the builder selects
 rehearsal mode. Its result is marked `TEST ONLY` and uses separate state.
 The fixture tests local HTTPS exchanges and a local object database.

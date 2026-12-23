@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from hashlib import sha1
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import unittest
@@ -138,6 +139,93 @@ class OperatorFixture(test_hosting.GitHubFixture):
 
 
 class Operations(OperatorFixture):
+    def activate_history(self):
+        from release_lab import bolt_rehearsal
+
+        first = self.initial_release()
+        g = self.g
+        self.now += 120
+        g.initial, locations = bolt_rehearsal.stage_history(g, first, g.plan)
+        self.site = replace(self.site, coverage=g.coverage, bolt_sha384=os.environ["LAB_BOLT_SHA384"])
+        activated = self.controller().change(activate=True, kit=g.initial, locations=locations)
+        self.assertEqual(activated["commitments"], [])
+        self.version, self.release = "v2.0.0", None
+        self.now += 120
+        return dict(self.options, bolt_tool=Path(os.environ["LAB_GIT_BOLT"]))
+
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_BOLT_SHA384"),
+                         "requires LAB_GIT_BOLT and LAB_BOLT_SHA384")
+    def test_resume_covered_draft_without_review_tree(self):
+        from release_lab import bolt
+
+        args = self.activate_history()
+        git = self.g.git
+        with patch.object(operate, "_confirm", wraps=operate._confirm) as confirm, \
+                patch.object(channel, "_exchange", return_value=b"{}"), \
+                self.assertRaisesRegex(p.Indeterminate, "observation"):
+            self.controller().release(self.version, git.commit, git.signer, 12, 2, **args)
+        self.assertFalse(Path(confirm.call_args.kwargs["review_tree"]).exists())
+        self.assertTrue(self.pending())
+        ctl = self.controller()
+        saved = ctl.pub.reservation()
+        before = ctl.pub.archived_batch(3)
+        selected = (3, saved["policy_digest"], self.version, git.commit, git.signer)
+        del args["signing_key"]
+        args.update(run_id=12, attempt=2)
+        counts = self.keys.call_count, self.prompt.call_count
+        with self.assertRaisesRegex(p.PublicationError, "intent"):
+            ctl.resume_release(*selected, **dict(args, notes="changed"))
+        self.assertTrue(self.release["draft"])
+        self.now += 240
+        with patch.object(bolt, "sign", side_effect=AssertionError("signed again")):
+            result = self.controller().resume_release(*selected, **args)
+        self.assertFalse(self.release["draft"])
+        self.assertFalse(self.pending())
+        self.assertEqual(before, self.controller().pub.archived_batch(3))
+        self.assertEqual(counts, (self.keys.call_count, self.prompt.call_count))
+        self.assertEqual(len(result["commitments"]), 1)
+
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_BOLT_SHA384"),
+                         "requires LAB_GIT_BOLT and LAB_BOLT_SHA384")
+    def test_attended_activation_and_history_release(self):
+        g = self.g
+        args = self.activate_history()
+        # Inspect the very checkout shown during approval. A change while
+        # the prompt is open must stop the release before a tag is created.
+        trees = []
+
+        def inspect(prompt):
+            context = json.loads(self.output.getvalue())["context"]
+            tree = Path(context["review_tree"])
+            trees.append(tree)
+            readme = tree / "README.md"
+            self.assertEqual(readme.read_bytes(), (g.git.repo / "README.md").read_bytes())
+            if len(trees) == 1:
+                readme.write_bytes(b"changed during review")
+            return self.confirm(prompt)
+
+        self.prompt.side_effect = inspect
+        self.output.truncate(0)
+        self.output.seek(0)
+        with self.assertRaisesRegex(ValueError, "checkout is dirty"):
+            self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2, **args)
+        self.assertFalse(trees[0].exists())
+        self.assertFalse(test_hosting._git(args["signing_repo"], "tag", "--list", self.version))
+        self.output.truncate(0)
+        self.output.seek(0)
+        policy = self.controller().release(self.version, g.git.commit, g.git.signer, 12, 2, **args)
+        self.assertFalse(trees[1].exists())
+        self.assertNotEqual(*trees)
+        self.prompt.side_effect = self.confirm
+        name = r.companion_name(policy["commitments"][0])
+        saved = c.decode((self.root / "continuity.reservation-3.json").read_bytes())
+        self.assertEqual(bytes.fromhex(saved["objects"][name]), (g.public / name).read_bytes())
+        self.assertIn("bolt_digest", self.output.getvalue())
+        self.assertFalse(self.release["draft"])
+        self.now += 7 * 86400
+        self.assertEqual(self.controller().renew()["commitments"], policy["commitments"])
+        self.assertEqual(self.prompt.call_count, 5)
+
     def test_attended(self):
         g = self.g
         self.loss = "create"
@@ -207,6 +295,19 @@ class Operations(OperatorFixture):
         self.assertFalse(self.release["draft"])
         self.assertFalse(self.pending())
         self.assertEqual((self.keys.call_count, self.prompt.call_count), (1, 1))
+
+    def test_missing_archive_after_visibility_needs_supervision(self):
+        with patch.object(channel, "_exchange", return_value=b"{}"):
+            with self.assertRaisesRegex(p.Indeterminate, "observation"):
+                self.initial_release()
+        self.assertTrue((self.g.public / numbered.slot(1)).exists())
+        archive = self.root / "continuity.reservation-1.json"
+        archive.unlink()
+        ctl = self.controller()
+        with self.assertRaisesRegex(p.Indeterminate, "missing independent archive"):
+            self.resume_initial(ctl, ctl.pub.reservation())
+        self.assertFalse(archive.exists())
+        self.assertTrue(self.release["draft"])
 
     def test_interrupted_release_and_independent_timer(self):
         g = self.g
@@ -369,6 +470,56 @@ class Operations(OperatorFixture):
 
 class Replacement(OperatorFixture):
     generation = 2
+
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_BOLT_SHA384"),
+                         "requires LAB_GIT_BOLT and LAB_BOLT_SHA384")
+    def test_check_covered_replacement_before_reservation(self):
+        from release_lab import bolt, recovery
+
+        g = self.g
+        prior = r.Authority("quince", 1, [g.git.signer])
+        reference = integrated.identity(prior.profile, prior.anchor)
+        previous = prior.policy(denied=["v1.0.0"])
+        coverage = (r.H(c.encode(previous["releases"][0])),)
+        self.site = replace(self.site, predecessor_sha384=r.H(reference.profile),
+                            coverage=coverage, bolt_sha384=os.environ["LAB_BOLT_SHA384"])
+        tool = Path(os.environ["LAB_GIT_BOLT"])
+        digest = bolt.expectation(g.git.repo, g.git.commit, tool)
+        entry = g.git.sign(g.git.commit)
+        test_hosting._git(self.options["signing_repo"], "fetch", g.git.repo,
+                          "refs/tags/v2.0.0:refs/tags/v2.0.0")
+        ctl = self.controller(True)
+
+        def attempt(expected):
+            raw = g.git.sign_companion(g.profile, entry, expected)
+            ref = bolt.reference(raw)
+            policy = g.owner.policy(entries=previous["releases"] + [entry], denied=previous["denied"])
+            policy.update(kind="policy-v3", commitments=[ref], kit=g.initial,
+                          locations=[dict(platform=g.platform, file_id=g.owner.kit_id(1))])
+            step = recovery.Transition(prior.stop, c.encode(previous),
+                                       prior.transition(previous, g.owner, policy),
+                                       g.reference, c.encode(policy))
+            batch = g.owner.publish(policy)
+            batch[r.companion_name(ref)] = raw
+            ctl.replacement(reference, step, batch, 12, 2, bolt_tool=tool, **self.options)
+
+        with self.assertRaisesRegex(p.PublicationError, "history verification"):
+            attempt("0" * 51 + "1")
+        self.prompt.assert_not_called()
+        self.assertIsNone(ctl.pub.reservation())
+
+        def change(prompt):
+            context = json.loads(self.output.getvalue())["context"]
+            self.assertEqual(context["bolt_digest"], digest)
+            (Path(context["review_tree"]) / "README.md").write_text("changed")
+            return self.confirm(prompt)
+
+        self.prompt.side_effect = change
+        with self.assertRaisesRegex(ValueError, "checkout is dirty"):
+            attempt(digest)
+        self.assertIsNone(ctl.pub.reservation())
+        self.assertIsNone(self.release)
+        self.keys.assert_not_called()
 
     def test_import_authenticated_archive(self):
         from release_lab import recovery

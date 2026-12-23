@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import contract as c
-from . import gitpath, journal
+from . import bolt, gitpath, journal, records
 from .publisher import PublicationError, _serialized
 
 
@@ -19,6 +19,20 @@ class LocalGitRelease:
     commit: str
     signer: str
     ssh: Path
+    tool: Path | None = None
+
+    @property
+    def hosting_pin(self):
+        return records.H(c.encode(dict(project=self.project, version=self.version)))
+
+    def bolt_expectation(self):
+        return bolt.expectation(self.repo, self.commit, self.tool)
+
+    def sign_companion(self, profile, entry, digest):
+        return bolt.sign(profile, entry, digest, self.ssh, self.repo.parent / "disposable")
+
+    def verify_companion(self, profile, entry, raw):
+        return bolt.verify(profile, entry, raw, self.ssh)
 
     @classmethod
     def prepare(cls, folder, project, version, ssh):
@@ -43,12 +57,15 @@ class LocalGitRelease:
         self.verify(entry, "local")
         return entry
 
-    def _verify_tag(self, repo, entry):
+    def _verify_tag(self, repo, entry, digest=None):
         if (entry["version"], entry["commit"], entry["signer"]) != (
                 self.version, self.commit, self.signer):
             raise PublicationError("release identity differs from reviewed Git inputs")
         with tempfile.TemporaryDirectory(dir=self.remote.parent) as folder:
-            gitpath.checkout(repo, Path(folder) / "inspect", self.project, entry, self.ssh)
+            check = bolt.Verifier(digest, self.tool) if digest is not None else None
+
+            gitpath.checkout(repo, Path(folder) / "inspect", self.project, entry, self.ssh,
+                             bolt_check=check)
 
     @property
     def _lock(self):
@@ -100,11 +117,13 @@ class LocalGitRelease:
             if state == "draft":
                 journal.save(self.remote / "release.json", dict(entry=entry, phase="published"))
 
-    def verify(self, entry, phase):
+    def verify(self, entry, phase, *, bolt_digest=None):
         if phase == "local":
-            self._verify_tag(self.repo, entry)
+            self._verify_tag(self.repo, entry, bolt_digest)
             return
         state = self.inspect(entry)
+        if bolt_digest is not None:
+            self._verify_tag(self.remote, entry, bolt_digest)
         if ((phase == "remote" and state in ("draft", "published"))
                 or (phase == "post" and state == "published")):
             return

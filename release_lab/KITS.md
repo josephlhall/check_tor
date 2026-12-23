@@ -60,6 +60,64 @@ as separate inputs. Keep grant creation and signer custody outside this
 builder. `release_lab.test_kits.fixture_package` is a synthetic test helper
 that uses a disposable fixture authority.
 
+## Additional inputs for history verification
+
+The base plan above is also the legacy layout. For a history-capable kit
+add **both** `dep-coverage` and `dep-bolt` to the measured inputs. The first
+is the canonical [frozen legacy list](BOLT.md#what-makes-a-companion-mandatory).
+The second is the bare executable for this platform. Include the reviewed
+`release_lab/bolt.py` in the checker. Include the Git Bolt and both dependency
+license notices in `instructions.txt`. Retain full SHA-384 measurements,
+provenance and license fields for both inputs. Never substitute an executable
+from the user's PATH, Git installation, checkout or release host.
+
+The offline kit authority signs the same grant and manifest measurements.
+The installed process receives the remeasured tools by absolute path under a
+private home. The controller archive excludes both executables. The operator
+separately pins the local executable in `Site.bolt_sha384` and passes its
+absolute path as `bolt_tool`. A kit revision number alone indicates no
+particular capabilities.
+
+### Build and independently qualify Git Bolt
+
+The disposable trial used [Git Bolt 6.1.0 source](https://github.com/servil-software-factory/git-bolt/tree/a0e48ca07e2f36365f30993f47318be90508fc1b)
+and the [crates.io index](https://index.crates.io/gi/t-/git-bolt).
+Retain the following identifiers with reviewed inputs.
+
+- Git commit `a0e48ca07e2f36365f30993f47318be90508fc1b`.
+- Registry version `6.1.0+b3-0sw1zek7hkaekwrbybmd0cvm8nggrhe80b2zr7ydnhdmsw64njbh`.
+- Crate SHA-256 `5d338a44b0a19d746324aaf37c5bdde98eef018ff22847b880e99b5d9c66b75e`.
+
+Verify the full source revision, registry checksum and packaged VCS revision
+through independently authenticated channels. Compare the source tree,
+original Cargo manifest and lockfile. Review build scripts, toolchain,
+dependencies and licensing. Verify the locked registry archives for
+`blake3-servil-core` and `blake3-servil-version` against their SHA-256 pins
+and vendor them in isolation. Use a separately authenticated Rust toolchain.
+Two matching builds cannot establish that shared inputs are trustworthy.
+
+Build each source independently in an empty target directory with
+`cargo build --frozen --release`, offline, using the same compiler and
+path remapping. The trial used Rust 1.98.0, native Apple silicon with
+`CARGO_PROFILE_RELEASE_STRIP=none`, and a Debian 12 x86-64 build environment
+under emulation with the upstream release profile. Compare the binaries
+byte for byte on each platform. Check runtime linkage and exercise upstream
+vectors and checkout behavior with
+`cargo nextest run --frozen --release --test vectors --test checkout`.
+The trial used Nextest 0.9.152 and passed all 18 tests on both platforms.
+The toolchain and test runner are build inputs only.
+
+| Trial executable | SHA-384 of both builds |
+| --- | --- |
+| macOS arm64 | `b01d5474e5f271a590fd5b50cce65979d8dc7742c4f142ba133b822a99d560ccb5e21b11c24f6d68ca41398f2af3814d` |
+| Linux x86-64 | `c255a01ede79327f559515c77f666d1110248864467e8f54181d39e3ae4c7c6e05d51842d747c711c2dad8b57215080b` |
+
+These identify disposable trials. Establish new independent pins for any
+distribution. Run the [full qualification](INTEGRATED.md) with the measured
+tools, including native Debian 12 x86-64. Recheck all of this before accepting
+a new build, version or profile. Preserve old profile verification and old
+evidence through any future change.
+
 ## Authenticate the first executable
 
 Use a recognized independent peer for first use. Obtain the current project,
@@ -105,6 +163,7 @@ working directory.
 The installed process uses isolated CPython with regular, non-debug,
 non-free-threaded ABI and a trusted system standard library. Linux needs
 glibc 2.36 or later and the package's compatible shared-library prerequisites.
+History verification requires Git 2.36 or newer for `cat-file --batch-command`.
 The checker expects system Git at `/usr/bin/git`, a named OS user, a private
 executable filesystem and working host timezone data. It selects the exact
 Python ABI locally and loads only the matching packaged dependency variant.

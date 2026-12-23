@@ -27,6 +27,14 @@ Once you’ve verified the release, open the new checkout. If you used `./source
 
 Once you’ve seen `Enrolled`, use the installation page’s `verify` command with a fresh destination, even if the Git download failed. Recheck the reader’s fingerprint first. Keep `~/.release-reader`, where the reader remembers approvals and withdrawals between runs. Never delete it to start over.
 
+### When the installation page announces history verification
+
+`v1.12.0` has ordinary release verification only. A future reader can also check the history leading to a newly covered release. The independent installation page will identify the reader to use, the releases that require this check and the expected success line. An older reader may report a record error when it encounters the new format.
+
+If you’re enrolled, authenticate the updated `reader.pyz` using that page, keep your existing reader state and run its `upgrade` command. After a successful `KIT` result, run `verify`. If interrupted, repeat `upgrade` with the same history. History verification requires Git 2.36 or newer at `/usr/bin/git`. The installed kit supplies Git Bolt. You don’t need to install it yourself.
+
+For a release marked as requiring history verification, look for **`VERIFIED HISTORY`** followed by the exact project, version and commit ID. Plain `VERIFIED` is sufficient only for an ordinary release. Stop if the required evidence is missing or the result differs. A successful history check compares the source and ancestry to what the maintainer approved. Before handing you the directory, the reader also checks the files on disk against that commit. Even a line ending changed during checkout will stop verification. It can’t tell you whether each past change was safe.
+
 ## Troubleshooting
 
 | What you see | What to do next |

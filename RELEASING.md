@@ -206,6 +206,17 @@ proceeding. Record explicit approval and signing intent before creating a tag.
 Record the actual approval time and the earliest applicable deadline. A workflow
 event, passing CI or a draft on GitHub supplies no maintainer approval.
 
+### Activate history verification separately
+
+The [history protocol](release_lab/BOLT.md) applies to future releases after
+an explicit material change. It adds no retroactive commitment to `v1.12.0`.
+Before activation, independently freeze the legacy tuple list, qualify and
+stage the updated reader, kit and observer, and prepare the public upgrade
+instructions. Confirm the transition on its own, including fresh enrollment
+and an existing reader's upgrade, before approving another release.
+Follow the [operator steps](release_b2/OPERATIONS.md#activate-history-verification)
+for the exact inputs and restart rules.
+
 ### Sign and publish
 
 Use the project identifier pinned in the independent introduction. The
@@ -226,6 +237,13 @@ signature. For example, a rehearsal of `v1.12.0` uses
    components and the exact authorized signer. Compare the project, embedded
    version and direct commit target with the reviewed selection. Record the
    full tag object ID and full commit ID together.
+   Under policy-v3, inspect the verified private checkout and review its
+   Bolt commitment **before** creating the tag. Require the same comparison
+   on the local tag and fresh retrieval of the draft and published release.
+   After checking the tag, sign its separate history record once under the
+   dedicated namespace using the same release key. Verify both signatures
+   and check the signed companion against the digest approved during
+   review before reserving publication.
 2. **Reserve the signed decision.** Bind the project, version, authorized signer,
    exact tag and direct commit IDs to the independent release policy. Confirm
    the signed policy and effective deadline match the reviewed decision. Preserve
@@ -248,13 +266,16 @@ signature. For example, a rehearsal of `v1.12.0` uses
    promoting the draft and recording completion. Require exact anonymous
    readback and a fresh, authenticated challenge receipt from the independent
    observer on a separate network. Match the revision, policy digest and
-   deadline to the reservation. An observer receipt confirms the policy view.
+   deadline to the reservation. Include the exact new companion before the
+   timestamp and require independent confirmation of its availability.
+   An observer receipt confirms the policy view and the requested bytes.
    Check the GitHub release state separately.
 5. **Read back the published release.** Confirm the expected GitHub release is
    published, then fetch from a fresh clone without checking out source.
    Use the independently authenticated reader procedure to verify the exact
    tag object, check out the full approved commit ID detached and confirm
-   `HEAD` and a clean checkout. Record the results with the release evidence.
+   `HEAD` and a clean checkout. For a new v3 release require
+   `VERIFIED HISTORY`. Record the results with the release evidence.
    Treat any post-promotion mismatch as an incident.
 
 ### Renew and monitor

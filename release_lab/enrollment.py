@@ -108,11 +108,11 @@ class Decision:
     transitions: tuple
 
 
-def decision(profile, anchor, objects, now, cache, previous=None, transitions=()):
+def decision(profile, anchor, objects, now, cache, previous=None, transitions=(), *, coverage=None):
     """Read current TUF evidence under the supplied generation authority."""
     raw = c.encode(profile)
     checked = r.profile(raw, c.digest(raw), profile["project"], anchor)
-    policy, deadline = r.fetch(checked, anchor, objects, now, cache, previous)
+    policy, deadline = r.fetch(checked, anchor, objects, now, cache, previous, coverage=coverage)
     return Decision(checked, anchor, policy, deadline, tuple(transitions))
 
 
@@ -301,7 +301,7 @@ def guard_until(reader, current, objects, evidence, clock, until, earliest, *, a
         profile = current.profile
         try:
             refreshed, deadline = r.fetch(profile, current.anchor, objects(), earliest,
-                                          reader.cache(profile), current.policy)
+                                          reader.cache(profile), current.policy, coverage=reader.coverage)
             if active is not None and refreshed != current.policy:
                 # A new denial observed during same-generation repair survives
                 # the refused handoff. Never activate an unselected generation.
@@ -335,7 +335,7 @@ def commit(exchange, staged, profile, anchor, objects, evidence, clock):
         reader._require_first_use(r.scope(profile)["profile"])
         cache = reader.cache(profile)
         try:
-            current = decision(profile, anchor, objects(), now, cache)
+            current = decision(profile, anchor, objects(), now, cache, coverage=reader.coverage)
         finally:
             # Even a failed download can race a genuine withdrawal.
             latest = incidents.inspect(reader.folder, profile, evidence())

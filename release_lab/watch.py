@@ -47,7 +47,11 @@ class Service:
     def __init__(self, config, home, exchange=channel.https):
         self.config, self.home = config, home
         pins = records.decode((config / "observer.json").read_bytes())
-        c.fields(pins, "project profile peer resolvers floor")
+        c.fields(pins, "project profile peer resolvers floor" + (" coverage" if "coverage" in pins else ""))
+        self.coverage = None
+        if "coverage" in pins:
+            c.require(type(pins["coverage"]) is list, "observer coverage pins")
+            self.coverage = tuple(pins["coverage"])
         self.peer = observer.Peer(pins["peer"])
         self.anchor = (config / "root.json").read_bytes()
         self.profile = records.profile((config / "profile.json").read_bytes(),
@@ -74,7 +78,8 @@ class Service:
         return grant["revision"]
 
     def _open(self):
-        return observer.Observer(self.home, self.profile, self.anchor, self.peer, self.installed)
+        return observer.Observer(self.home, self.profile, self.anchor, self.peer, self.installed,
+                                 coverage=self.coverage)
 
     def initialize(self):
         self.home.mkdir(mode=0o700, parents=True, exist_ok=False)

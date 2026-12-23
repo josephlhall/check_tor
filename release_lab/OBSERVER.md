@@ -2,12 +2,21 @@
 
 The installed command is `python -I -B -m release_lab.watch observe-v1` in a
 protected environment. An authenticated controller may send exactly one
-canonical [observe-v1](CANDIDATE-02.md) record on stdin, then EOF. On success
+canonical [observe-v1](CANDIDATE-02.md) or `observe-v2` record on
+stdin, then EOF. The forced command stays the same. On success
 stdout contains only one canonical receipt. Both limits are 8,192 bytes, with
 no newline. Treat a nonzero exit, timeout, extra bytes or unavailable history
 as refusal. The service stops after 110 seconds. The controller gives SSH
 115 seconds and checks the full 120-second challenge window at acceptance.
 A retry always uses a new challenge. The observer receives no proposed result.
+
+A v2 challenge adds only a positive `companions` count, at most 128.
+The service learns the actual suffix of references from the signed policy.
+It preserves the authenticated policy before fetching the files and checks
+each length and SHA-384 independently. Its `receipt-v2` must return the
+same count. A legacy receipt cannot confirm that challenge. Ordinary
+renewals keep the original exchange. The observer confirms availability
+of the requested bytes. Readers check the signatures and Git history.
 
 Use a dedicated SSH account with one forced command, a pinned controller key
 and source, no shell, forwarding, transfer, PTY or other commands. Check the
@@ -23,7 +32,9 @@ The independent operator supplies the following read-only inputs under
 
 * `observer.json` contains project, profile (SHA-256 pin of the independently
   introduced profile), peer, resolvers (two distinct validating HTTPS endpoints)
-  and floor (independently established minimum revision).
+  and floor (independently established minimum revision). For history
+  verification add `coverage`, the independently authenticated ordered
+  array of legacy tuple hashes. Retain previously observed state at cutover.
 * `profile.json` and `root.json` are the introduced bytes. `installed.json`
   contains the authenticated grant, application digest and measurement of the installed
   `verifier/` directory. Commission only after independently verifying and

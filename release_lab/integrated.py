@@ -45,15 +45,19 @@ def identity(profile, anchor):
 class Generation:
     """Test driver only. The installed clients never receive the authority object."""
 
-    def __init__(self, root, project, generation, plan, now):
+    def __init__(self, root, project, generation, plan, now, *, coverage=None,
+                 version=None, retained_signers=()):
+        self.coverage = coverage
+        self.activation = 1
+        self.introduction = None
         self.root = root
         self.folder = root / f"generation-{generation}"
         self.folder.mkdir()
         self.plan = plan
         self.platform = plan["platform"]
-        self.git = LocalGitRelease.prepare(self.folder / "git", project, V1 if generation == 1 else V2,
+        self.git = LocalGitRelease.prepare(self.folder / "git", project, version or (V1 if generation == 1 else V2),
                                            Path(os.environ["LAB_SSH_KEYGEN"]))
-        self.owner = r.Authority(project, generation, [self.git.signer], now)
+        self.owner = r.Authority(project, generation, [self.git.signer, *retained_signers], now)
         local_peer.origins(self.owner)
         self.profile, self.anchor = self.owner.profile, self.owner.anchor
         self.reference = identity(self.profile, self.anchor)
@@ -106,7 +110,7 @@ class Generation:
                                      history=history)
         return p.Publisher(controller / self.ledger.name, self.profile, self.anchor, None, self.sign,
                            gate, self.observe, self.oversight.incidents.read_incidents,
-                           clock=clock, preflight=self.preflight, numbered=mode)
+                           clock=clock, preflight=self.preflight, numbered=mode, coverage=self.coverage)
 
     def restart(self, clock=None):
         self.pub = self.controller_at(self.controller, self.witness, self.history, clock)
@@ -373,7 +377,9 @@ class Generation:
 
         profile = self.profile
         trust = Trust(profile["project"], r.H(self.reference.profile), profile["git_origin"],
-                      profile["metadata_origin"], profile["stop_origin"], profile["kit_origin"])
+                      profile["metadata_origin"], profile["stop_origin"], profile["kit_origin"],
+                      coverage=self.coverage, activation=self.activation,
+                      introduction=self.introduction)
         authority = Authority(self.reference.profile, self.anchor, trust)
         return InstalledReader(self.root / name, authority, self.folder, self.platform)
 
@@ -519,7 +525,10 @@ def project_run(root, project, plan):
               "late event did not exercise committed confirmation")
     refused(lambda: late.resume(later + 2), "private history", "emergency")
     cases["I10"] = "LIMIT emergency after final read leaves already confirmed publication"
-    return dict(project=project, cases=cases, identity=r.H(old.reference.profile),
+    from .bolt_rehearsal import exercise_history
+
+    history = exercise_history(Generation, root / "history", project, plan, cases)
+    return dict(project=project, cases=cases, identity=r.H(old.reference.profile), history=history,
                 publisher_https_requests=sum(g.store.exchange.requests for g in (old, new)),
                 publisher_https_body_bytes=sum(g.store.exchange.bytes for g in (old, new)),
                 receipt_requests=old.requests + new.requests,

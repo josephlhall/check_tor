@@ -10,8 +10,36 @@ Start with the [trusted lab environment](README.md) and a separately measured
 [kit plan](KITS.md) for the host. Include the current reviewed release_lab
 tree in the checker ZIP. Set LAB_SSH_KEYGEN to the absolute path of the
 independently verified hybrid-capable helper. Point LAB_KIT_INPUTS at the
-approved plan, outside the checkout. The lab deliberately has no download
-or inert fallback for the integrated run.
+approved base plan, outside the checkout. The rehearsal adds measured
+history components only after freezing each disposable project's first
+release. Set `LAB_GIT_BOLT` to the absolute path of the independently
+qualified executable and `LAB_BOLT_SHA384` to its full lowercase SHA-384.
+Include the licenses with the base plan's instructions. Provide the host
+SSH client too, so the stock verifier control runs.
+
+For the mixed-version check, authenticate and review the pre-transition
+source at `3afcc7cf4a4dc05f2aaba2678fef2e1eb3c05488`. Use
+`git archive --format=zip --output=/private/path/legacy.zip 3afcc7cf4a4dc05f2aaba2678fef2e1eb3c05488 release_lab`
+with a private local output path. Export that absolute path as
+`LAB_LEGACY_CHECKER` and the independently approved archive's lowercase
+SHA-384 as `LAB_LEGACY_SHA384`. Check the historical code before executing
+it. No signing material belongs in either archive. A missing input stops
+the integrated run. A skipped fixture means qualification is incomplete.
+
+Keep the measured ZIP and its provenance as a separate qualification input.
+An extracted repository can use this archive directly without the old Git
+history. The trial archive from the commit above had SHA-384
+`285759b6a4473b256a8508afb3c8845d456d4e05ffb7fa8285150d5f6dc19c36ceb14e123de8b581fc9786fcd69b17a8`.
+Verify the retained bytes against the independent record before use.
+If a rebuilt ZIP differs, check its exact member list and contents against
+the authenticated historical source and approve its own measurement
+before executing it.
+
+Run all six commands below with new disposable authorities. Repeat the
+runtime checks on macOS arm64 CPython 3.15 and Linux x86-64 with Debian
+12 / 3.11, Ubuntu 24.04 / 3.12, Debian 13 / 3.13 and Ubuntu 26.04 / 3.14.
+Record architecture and emulation explicitly. Native Debian 12 is a
+separate gate. Keep previous commissioning evidence separate.
 
 ```sh
 python -B -m unittest discover -s release_lab -t . -v
@@ -23,8 +51,8 @@ python -B -m release_lab.integrated "$LAB_KIT_INPUTS"
 ```
 
 Require no skips. Each integrated invocation runs Quince and Medlar. Compare
-the case maps and counts across invocations. The four profile identities
-must differ. Bytes and memory are observations and can vary. Temporary state
+the case maps and counts across invocations. The four main profile identities and four additional history
+identities must all differ. Bytes and memory are observations and can vary. Temporary state
 is removed on return or ordinary exception. A hard kill may leave a private
 temporary directory. Discard that rehearsal and restart with new identities.
 
@@ -32,6 +60,10 @@ temporary directory. Discard that rehearsal and restart with new identities.
 
 | Case | Expected outcome |
 | --- | --- |
+| B01 | The actual old checker accepts the original release and refuses v3. An independent floor blocks a hidden activation. A returning reader rejects inconsistent checker pins before and after interruptions, then resumes with the correct pins. A fresh reader reports ordinary verification for the original release. |
+| B02 | A lost receipt leads to exact retry. A reader skipping activation goes directly to the capable kit and verifies history and the delivered files. |
+| B03 | A quiet renewal reuses the references. A later release with missing or substituted evidence leaves an intervening denial in force across restart and replay. |
+| B04 | An authenticated Stop prevents use. A signed replacement rehosts exact companions, retains a denial and permits another retained release through its new K1. Both fresh and recovered readers verify the new release and recognize the original legacy release. |
 | I01 | A lost upload reply is reconciled. A fresh receipt precedes promotion. Public first use selects the exact signed checkout. |
 | I02 | One approval survives a delayed write, a controller restart and a lost receipt. The guided retry confirms the same reservation. A second new reader uses the unchanged introduction for R2. |
 | I03 | Hiding the second timestamp can conceal the third from a clean reader. An independent third-revision requirement reaches the denial directly. |
@@ -70,7 +102,9 @@ contract](CANDIDATE-02.md), [publication procedure](NUMBERED-PUBLICATION.md),
   isolate a malicious principal. The supervised replacement fixture archives
   the signed batch before publication and uses the ordinary promotion gate.
   It does not test a live replacement ceremony after a crash.
-* Publisher HTTPS counts include the routine and emergency Native operations,
+* The separate history run reports its own profile identity, companion,
+  policy and kit bytes. The original I01–I10 counters exclude B01–B04.
+  Publisher HTTPS counts include the routine and emergency Native operations,
   archive preflights and public controls through that adapter. They count
   application body bytes in both directions, excluding HTTP headers, TLS
   overhead and separate observer, installed-reader and notification traffic.

@@ -25,6 +25,8 @@ class Source:
     package: object = None
     git_origin: str | None = None
     validate_package: object = None
+    companion: object = None
+    introduction: object = None
 
     def metadata(self):
         return self.objects() if callable(self.objects) else self.objects
@@ -89,7 +91,8 @@ def _asset(body, platform):
 class Reader:
     """One durable state store for a reader and project."""
 
-    def __init__(self, home: Path, project: str):
+    def __init__(self, home: Path, project: str, *, coverage=None):
+        self.coverage = coverage
         matches(project, r"[a-z][a-z0-9-]{0,62}", "reader project")
         self.project = project
         self.home = Path(home)
@@ -208,7 +211,7 @@ class Reader:
             require(now >= previous_state["time"], "clock regression")
             history = list(previous_state["history"])
             if previous_state["pin"] == pin:
-                r.policy(profile, encode(policy), now, previous_state["policy"])
+                r.policy(profile, encode(policy), now, previous_state["policy"], coverage=self.coverage)
                 self._check_floors(cache, previous_state["floors"])
                 current = r.kit(profile, previous_state["installed"]["grant"])["revision"]
                 require(r.kit(profile, policy["kit"])["revision"] >= current, "kit downgrade")
@@ -338,7 +341,8 @@ class Reader:
             require(source.origin == profile["metadata_origin"], "metadata origin")
             cache = self.cache(profile)
             self._check_floors(cache, state["floors"])
-            policy, deadline = r.fetch(profile, anchor, source.metadata(), now, cache, state["policy"])
+            policy, deadline = r.fetch(profile, anchor, source.metadata(), now, cache, state["policy"],
+                                       coverage=self.coverage)
         except (OSError, ValueError):
             self._incident(profile, source)
             raise
@@ -359,7 +363,7 @@ class Reader:
                 self._time(state, clock)
 
     def verify(self, profile, anchor, source, clock, version, *,
-               repo=None, destination=None, ssh=None, trusted=True, suspect_kit=False):
+               repo=None, destination=None, ssh=None, bolt_tool=None, trusted=True, suspect_kit=False):
         """Verify the selected release from fresh evidence and optionally expose a checkout."""
         with self._locked():
             state, now = self._open(profile, anchor, source, clock, trusted, suspect_kit)
@@ -377,11 +381,27 @@ class Reader:
                 require(version not in policy["denied"], "withdrawn version")
                 release = next((row for row in policy["releases"] if row["version"] == version), None)
                 require(release is not None, "unapproved version")
-                if any(value is not None for value in (repo, destination, ssh)):
+                ref = None
+                if policy["kind"] == "policy-v3":
+                    index = policy["releases"].index(release) - len(self.coverage)
+                    if index >= 0:
+                        ref = policy["commitments"][index]
+                if ref is not None or any(value is not None for value in (repo, destination, ssh)):
                     require(all(value is not None for value in (repo, destination, ssh))
                             and source.git_origin == profile["git_origin"], "source Git origin")
-                    incidents.checkout(repo, destination, self.project, release, ssh, final)
-                    return release
+                    check = None
+                    if ref is not None:
+                        from . import bolt
+
+                        require(callable(source.companion) and bolt_tool is not None,
+                                "required history verifier unavailable")
+                        raw = r.read_companion(source.companion, ref)
+                        digest = bolt.verify(profile, release, raw, ssh)
+                        check = bolt.Verifier(digest, bolt_tool)
+
+                    incidents.checkout(repo, destination, self.project, release, ssh, final,
+                                       bolt_check=check)
+                    return release if ref is None else dict(release, history=True)
                 with final():
                     return release
             except (OSError, ValueError):
@@ -396,10 +416,27 @@ class Reader:
             state, now = self._open(profile, anchor, source, clock, trusted, suspect_kit)
             current = self._installed(profile, state)
             policy, deadline = self._fresh(profile, anchor, source, state, now)
+            if source.introduction:
+                try:
+                    source.introduction.check_upgrade(profile, policy, platform)
+                finally:
+                    self._incident(profile, source)
             require(platform == state["installed"]["platform"], "upgrade platform changed")
             offered = r.kit(profile, policy["kit"])
             require(offered["revision"] >= current, "kit downgrade")
+
+            def check_checker_pin(installation):
+                # A restart may reuse measured files without another download.
+                # Compare the independent pin even on that path, but let a
+                # newer signed kit supersede the introduced checker.
+                intro = source.introduction
+                if intro and offered["revision"] == intro.minimum_kit:
+                    checker = installation["files"].get("checker")
+                    require(checker and checker[1] == intro.checker_sha384,
+                            "independent checker pin mismatch")
+
             if offered["revision"] == current:
+                check_checker_pin(state["installed"])
                 with self._authorized(profile, source, state, clock, deadline):
                     return current
 
@@ -426,6 +463,7 @@ class Reader:
                 finally:
                     self._incident(profile, source)
                 candidate = self._installation(profile, policy["kit"], platform, files)
+                check_checker_pin(candidate)
                 pending = {"previous": state["installed"], "candidate": candidate,
                            "policy": policy_digest, "revision": policy["revision"], "status": "planned"}
                 state["pending"] = pending
@@ -435,6 +473,7 @@ class Reader:
                 require(pending["policy"] == policy_digest and pending["previous"] == state["installed"]
                         and candidate["grant"] == policy["kit"] and candidate["platform"] == platform,
                         "staged upgrade requires matching verified decision")
+                check_checker_pin(candidate)
                 files = None
 
             slot = self._slot(profile, candidate)

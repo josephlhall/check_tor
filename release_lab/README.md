@@ -13,8 +13,10 @@ For release qualification follow the
 adapter and operator tests. It requires independently measured kit inputs.
 
 The [source and history comparison](SOURCE-COMMITMENTS.md) evaluates
-Git Bolt and a SHA-256 snapshot against the v1.12.0 merge. Neither is
-required to verify a release.
+Git Bolt and a SHA-256 snapshot against the v1.12.0 merge. That release
+has neither commitment. The [history transition](BOLT.md) requires a
+separate signed Bolt companion for every subsequent covered release after
+activation. It keeps the existing tag and leaves the snapshot out.
 
 ## Candidate 02
 
@@ -48,8 +50,10 @@ for America/New_York.
 Prepare the interpreter and tools separately using authenticated sources. The
 pins identify fixture versions only. Verify the packages and their hashes
 independently. Set `LAB_SSH_KEYGEN` to the absolute path of the trusted binary.
-Set `LAB_KIT_INPUTS` to the [measured plan](KITS.md) for the host. From the
-repository root, run the lab portion of the offline suite with
+Set `LAB_KIT_INPUTS` to the [measured base plan](KITS.md) for the host.
+Supply `LAB_GIT_BOLT` and `LAB_BOLT_SHA384` as described in the
+[integrated procedure](INTEGRATED.md). From the repository root, run the
+lab portion of the offline suite with
 
 ```sh
 python -B -m unittest discover -s release_lab -t . -v
