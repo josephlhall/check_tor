@@ -35,6 +35,13 @@ roles, supported platforms, and sanitized results. Keep personal circumstances,
 device names and counts, infrastructure identifiers, key custody arrangements,
 and private recovery instructions out of public records.
 
+Apply the same privacy review to tracked source, comments, documentation,
+examples, fixtures, configuration templates, release notes and distributed
+artifacts. Describe deployment requirements without documenting the
+maintainer’s actual infrastructure or recovery arrangements. Keep site-specific
+configuration and operational evidence outside the repository. Review generated
+content and metadata for unintended disclosure before publication.
+
 Check what details reveal in combination, including text carried over from
 earlier drafts. Use synthetic examples where possible. If a sensitive detail
 seems essential, omit it and ask the maintainer privately before including it.

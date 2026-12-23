@@ -56,8 +56,8 @@ Follow [Renew and monitor](RELEASING.md#renew-and-monitor) once you can verify t
 
 **Don’t start another publication.** Find out whether a release or renewal is already in progress. The publisher records its intent before it writes anything publicly, so this check can catch a normal operation partway through.
 
-- **Failure.** The publisher found unfinished work or couldn’t confirm that its records were complete. Check that the separate drive holding the independent record (the *continuity witness*) is mounted. Compare that record with the publisher’s journal, any claim or reservation for the operation, and the private archive.
-- **Timeout.** Check that the publishing computer is awake, the operator is logged in and the scheduled job ran recently. Look at its last result, whether it could read the records and whether Healthchecks heard from it.
+- **Failure.** The publisher found unfinished work or couldn’t confirm that its records were complete. Check that the publisher can access the independent record (the *continuity witness*). Compare that record with the publisher’s journal, any claim or reservation for the operation, and the private archive.
+- **Timeout.** Check that the publisher is available and its scheduled monitoring job can run. Review the last run, whether the job could read the required records and whether Healthchecks received its report.
 
 If a publication was interrupted, follow the [recovery procedure](release_b2/OPERATIONS.md#interruption-and-recovery) to find out what reached the remote services before retrying. Don’t resume if the approval expired or you’re unsure which writes succeeded.
 
