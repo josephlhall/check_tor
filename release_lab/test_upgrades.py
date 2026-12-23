@@ -2,19 +2,21 @@
 
 from dataclasses import replace
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from . import contract as c
-from . import enrollment, gitpath, incidents, journal, records as r, upgrades
+from . import bolt, enrollment, gitpath, incidents, journal, records as r, upgrades
 
 
 class Scenario:
     """Load independently selected synthetic reader inputs for a case."""
 
-    def __init__(self, home, authority, policy):
+    def __init__(self, home, authority, policy, *, coverage=None):
+        self.coverage = coverage
         self.home = home
         self.authority = authority
         self.profile = authority.profile
@@ -28,11 +30,12 @@ class Scenario:
         files = enrollment.validate_package(self.profile, self.anchor, policy["kit"], r.PLATFORM, package)
         with self.reader._locked():
             cache = self.reader.cache(self.profile)
-            verified, deadline = r.fetch(self.profile, self.anchor, authority.publish(policy), self.now, cache)
+            verified, deadline = r.fetch(self.profile, self.anchor, authority.publish(policy), self.now, cache,
+                                         coverage=coverage)
             self.reader._activate(self.profile, self.anchor, verified, r.PLATFORM, files, deadline, self.now, cache)
 
     def restart(self):
-        return upgrades.Reader(self.home, self.profile["project"])
+        return upgrades.Reader(self.home, self.profile["project"], coverage=self.coverage)
 
     def source(self, policy, *, package=None):
         def download(url):
@@ -318,6 +321,64 @@ class UpgradeTests(unittest.TestCase):
             s.verify(self.first, reader=s.restart())
         with self.assertRaisesRegex(ValueError, "approval window"):
             unaware.verify(self.first, reader=unaware.restart())
+
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT") and os.getenv("LAB_SSH_KEYGEN"),
+                         "requires measured Bolt and disposable signing")
+    def test_covered_comparison_interrupted_or_withdrawn_before_handoff(self):
+        ssh, tool = Path(os.environ["LAB_SSH_KEYGEN"]), Path(os.environ["LAB_GIT_BOLT"])
+        repo, entry = gitpath.make_fixture(self.home / "source", "quince", "v2.0.0", ssh)
+        owner = r.Authority(signers=[entry["signer"]])
+        first = owner.policy()
+        coverage = (r.H(c.encode(first["releases"][0])),)
+        active = dict(owner.policy(previous=first, k=2, minimum=2), kind="policy-v3", commitments=[])
+        digest = bolt.expectation(repo, entry["commit"], tool)
+        raw = bolt.sign(owner.profile, entry, digest, ssh, repo.parent / "disposable")
+        policy = dict(owner.policy(previous=active, k=2, minimum=2, denied=["v1.0.0"],
+                                   entries=first["releases"] + [entry]),
+                      kind="policy-v3", commitments=[bolt.reference(raw)])
+        run = subprocess.run
+        for mode, reason in (("timeout", "trusted tool"), ("expired", "expired at handoff"),
+                             ("hold", "pending incident hold"), ("stop", "retired generation")):
+            with self.subTest(mode=mode):
+                s = Scenario(self.home / mode, owner, active, coverage=coverage)
+                source = replace(s.source(policy), companion=lambda name: raw)
+                out = self.home / ("private-" + mode)
+
+                def compare(args, **options):
+                    if args[1:3] == ["verify", "checkout"]:
+                        self.assertFalse(out.exists())
+                        if mode == "timeout":
+                            self.assertEqual(options["timeout"], 30)
+                            raise subprocess.TimeoutExpired(args, options["timeout"])
+                        if mode == "expired":
+                            s.now = policy["expires"]
+                        if mode == "hold":
+                            hold = incidents.dns_reply(s.profile, 0, r.H(owner.stop))
+                            s.evidence = replace(s.evidence, dns=(hold, s.evidence.dns[1]))
+                        if mode == "stop":
+                            notice = incidents.notice_reply(s.profile, owner.stop)
+                            s.evidence = replace(s.evidence, notice=notice)
+                    return run(args, **options)
+
+                def verify():
+                    s.restart().verify(s.profile, s.anchor, source, lambda: s.now, "v2.0.0",
+                                       repo=repo, destination=out, ssh=ssh, bolt_tool=tool)
+
+                with patch.object(subprocess, "run", side_effect=compare), self.assertRaisesRegex(
+                        ValueError, reason):
+                    verify()
+                self.assertFalse(out.exists())
+                self.assertEqual(s.restart().history()["policy"], policy)
+                s.evidence = incidents.normal(s.profile)
+                if mode in ("hold", "stop"):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        verify()
+                    self.assertFalse(out.exists())
+                if mode == "timeout":
+                    with self.assertRaisesRegex(ValueError, "withdrawn version"):
+                        s.verify(policy, reader=s.restart(), source=source)
+                    verify()
+                    self.assertTrue((out / "README.md").is_file())
 
     def test_real_git_checkout_remains_private_through_final_expiry_or_hold(self):
         ssh = os.getenv("LAB_SSH_KEYGEN")

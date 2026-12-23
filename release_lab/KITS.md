@@ -163,6 +163,7 @@ working directory.
 The installed process uses isolated CPython with regular, non-debug,
 non-free-threaded ABI and a trusted system standard library. Linux needs
 glibc 2.36 or later and the package's compatible shared-library prerequisites.
+History verification requires Git 2.36 or newer for `cat-file --batch-command`.
 The checker expects system Git at `/usr/bin/git`, a named OS user, a private
 executable filesystem and working host timezone data. It selects the exact
 Python ABI locally and loads only the matching packaged dependency variant.

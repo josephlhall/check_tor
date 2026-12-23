@@ -280,6 +280,26 @@ class History(unittest.TestCase):
                        bolt_check=bolt.Verifier(digest, self.tool))
         self.assertFalse(dest.exists())
 
+    def test_exact_path_names_and_special_entries(self):
+        name = "space tab\tline\nend"
+        (self.repo / name).write_bytes(b"exact name")
+        self.git("add", "--", name)
+        self.git("commit", "-m", "Raw path")
+        commit = self.oid("HEAD")
+        tree = self.top / "review"
+        digest = bolt.expectation(self.repo, commit, self.tool, review_tree=tree)
+        verifier = bolt.Verifier(digest, self.tool)
+        path = tree / name
+        self.assertEqual(path.read_bytes(), b"exact name")
+        other = tree / name.upper()
+        path.rename(other)
+        with self.assertRaises(ValueError):
+            verifier.files(tree, commit, self.home)
+        other.unlink()
+        os.mkfifo(path)
+        with self.assertRaisesRegex(ValueError, "checkout verification"):
+            verifier.files(tree, commit, self.home)
+
     def test_review_checks_files_that_git_status_can_ignore(self):
         (self.repo / ".gitignore").write_text("ignored\n")
         (self.repo / "link").symlink_to("README.md")

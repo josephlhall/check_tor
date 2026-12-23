@@ -253,6 +253,10 @@ over both configured routes. A provider acknowledgment alone cannot do that.
    denied releases, plus the new release's pre-signed companion. Preserve
    the Git origin of any retained live commitment. Supply `bolt_tool` for
    verification. Use a capable measured K1 and recheck the new introduction.
+   Before signing the replacement tag and companion, apply the same private
+   checkout review as for a routine covered release. At import, compare the
+   authenticated digest and inspect the displayed checkout again. A mismatch
+   must stop the import before the publisher reserves the batch.
    Supply the separately approved signed batch and matching pre-signed local
    tag in a new generation. Use `ctl.replacement(prior, step, batch, run_id, attempt, **hosting)`.
    Check the authenticated effective deadline, CI jobs and object digests

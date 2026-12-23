@@ -312,12 +312,19 @@ class GitHubRelease:
         with tempfile.TemporaryDirectory(dir=self.state.parent) as tmp:
             self._verified_checkout(self.signing_repo, entry, Path(tmp) / "checkout", bolt_digest)
 
-    def bind_replacement(self, entry):
+    def review_replacement(self, profile, entry, raw):
+        """Check a pre-signed replacement before creating any hosting intent."""
+        _require(self.review_tree is not None, "missing private review checkout")
+        digest = bolt.verify(profile, entry, raw, self.ssh)
+        self._verified_checkout(self.signing_repo, entry, self.review_tree, digest)
+        return digest
+
+    def bind_replacement(self, entry, *, bolt_digest=None):
         """A verified recovery link supplies an already signed, unpublished tag."""
         with _serialized(self._lock):
             tag = self._local_tag()
             _require(tag and self._entry(tag) == entry, "replacement tag differs from archive")
-            self._verify_local(entry)
+            self._verify_local(entry, bolt_digest)
             if self._record() is None:
                 self._save(dict(intent=self._intent, tag=tag, push_started=False, pushed=False,
                                 create_started=False, release_id=None, published=False))

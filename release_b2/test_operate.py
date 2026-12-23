@@ -434,6 +434,55 @@ class Operations(OperatorFixture):
 class Replacement(OperatorFixture):
     generation = 2
 
+    @unittest.skipUnless(os.getenv("LAB_GIT_BOLT"), "requires measured Bolt")
+    def test_check_covered_replacement_before_reservation(self):
+        from release_lab import bolt, recovery
+
+        g = self.g
+        prior = r.Authority("quince", 1, [g.git.signer])
+        reference = integrated.identity(prior.profile, prior.anchor)
+        previous = prior.policy(denied=["v1.0.0"])
+        coverage = (r.H(c.encode(previous["releases"][0])),)
+        self.site = replace(self.site, predecessor_sha384=r.H(reference.profile),
+                            coverage=coverage, bolt_sha384=os.environ["LAB_BOLT_SHA384"])
+        tool = Path(os.environ["LAB_GIT_BOLT"])
+        digest = bolt.expectation(g.git.repo, g.git.commit, tool)
+        entry = g.git.sign(g.git.commit)
+        test_hosting._git(self.options["signing_repo"], "fetch", g.git.repo,
+                          "refs/tags/v2.0.0:refs/tags/v2.0.0")
+        ctl = self.controller(True)
+
+        def attempt(expected):
+            raw = g.git.sign_companion(g.profile, entry, expected)
+            ref = bolt.reference(raw)
+            policy = g.owner.policy(entries=previous["releases"] + [entry], denied=previous["denied"])
+            policy.update(kind="policy-v3", commitments=[ref], kit=g.initial,
+                          locations=[dict(platform=g.platform, file_id=g.owner.kit_id(1))])
+            step = recovery.Transition(prior.stop, c.encode(previous),
+                                       prior.transition(previous, g.owner, policy),
+                                       g.reference, c.encode(policy))
+            batch = g.owner.publish(policy)
+            batch[r.companion_name(ref)] = raw
+            ctl.replacement(reference, step, batch, 12, 2, bolt_tool=tool, **self.options)
+
+        with self.assertRaisesRegex(p.PublicationError, "history verification"):
+            attempt("0" * 51 + "1")
+        self.prompt.assert_not_called()
+        self.assertIsNone(ctl.pub.reservation())
+
+        def change(prompt):
+            context = json.loads(self.output.getvalue())["context"]
+            self.assertEqual(context["bolt_digest"], digest)
+            (Path(context["review_tree"]) / "README.md").write_text("changed")
+            return self.confirm(prompt)
+
+        self.prompt.side_effect = change
+        with self.assertRaisesRegex(ValueError, "checkout is dirty"):
+            attempt(digest)
+        self.assertIsNone(ctl.pub.reservation())
+        self.assertIsNone(self.release)
+        self.keys.assert_not_called()
+
     def test_import_authenticated_archive(self):
         from release_lab import recovery
 

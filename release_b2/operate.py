@@ -271,18 +271,31 @@ class Controller:
         c.require(profile == self.profile and self.pub.head() is None and self.pub.reservation() is None,
                   "wrong replacement or existing reservation")
         entry = policy["releases"][-1]
-        git = self._github(entry["version"], entry["commit"], entry["signer"],
-                           run_id=run_id, attempt=attempt, **options)
-        ci = git.ci()
+        batch = batch.copy()
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            tree = Path(tmp) / "review"
+            git = self._github(entry["version"], entry["commit"], entry["signer"],
+                               run_id=run_id, attempt=attempt, review_tree=tree, **options)
+            ci = git.ci()
 
-        def confirm(summary):
-            imported = _confirm(summary, run=run_id, attempt=attempt, repository=self.site.repository,
-                                title=options["title"], notes=options["notes"])
-            c.require(git.ci() == ci, "CI changed after review")
-            git.bind_replacement(entry)
-            return imported
+            def confirm(summary):
+                # The publisher has checked the signed policy and exact batch.
+                # Authenticate the new tag and companion before committing to import.
+                digest = None
+                context = {}
+                if policy.get("commitments"):
+                    raw = records.read_companion(batch.get, policy["commitments"][-1])
+                    digest = git.review_replacement(profile, entry, raw)
+                    context.update(review_tree=str(tree), bolt_digest=digest)
+                imported = _confirm(summary, run=run_id, attempt=attempt, repository=self.site.repository,
+                                    title=options["title"], notes=options["notes"], **context)
+                c.require(git.ci() == ci, "CI changed after review")
+                if digest is not None:
+                    git.recheck_review(digest)
+                git.bind_replacement(entry, bolt_digest=digest)
+                return imported
 
-        self.pub.reserve_replacement(prior, step, batch, ci, _now(), confirm=confirm)
+            self.pub.reserve_replacement(prior, step, batch, ci, _now(), confirm=confirm)
         return self.pub.resume(_now(), git, expected=(1, c.digest(step.initial)))
 
     def change(self, *, denied=None, kit=None, locations=None, activate=False):
