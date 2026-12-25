@@ -10,6 +10,15 @@ also verifies its Git history and checks the files it put on disk. A successful
 check applies to that version. It cannot tell you whether it is the newest or
 whether the software is safe to run.
 
+GitHub’s API may report `malformed_signature` for the hybrid-signed tags
+v1.12.0 and v1.13.0. This means [GitHub could not parse the signature](https://docs.github.com/en/rest/git/tags).
+GitHub is [tracking support for `ssh-mldsa44-ed25519`](https://github.com/orgs/community/discussions/214623#discussioncomment-20144230)
+but hasn’t confirmed why these tags produced that result.
+
+Use Release Witness to verify the release independently. Check the
+[exact result required for your version](#what-should-i-see-before-i-run-anything).
+If verification fails or required evidence is missing, **stop**.
+
 [First use](#first-use) · [Returning to the reader](#returning-to-the-reader)
 · [Troubleshooting](#troubleshooting) · [When to stop](#when-to-stop) ·
 [Why I built Release Witness](#why-i-built-release-witness)
