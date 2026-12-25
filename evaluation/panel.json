@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "profiles": {
+    "01": ["Kenya", "renew", "Community network operator. Debian 12 x86-64, Git 2.39, Python 3.11, older dual-core hardware, intermittent uplink. You know networking and have limited ceremony experience."],
+    "02": ["Brazil", "setup", "Volunteer maintaining one library. Portuguese first language, reads English documentation. Linux x86-64. Twenty minutes weekly for maintenance, comfortable with Git tags."],
+    "03": ["India", "setup", "Security-conscious solo maintainer with CI for several repositories. Plan for only one. Native Apple silicon, Python 3.15. Experienced with signing and automation."],
+    "04": ["Japan", "install", "Developer installing a dependency. Japanese first language, reads English, new to release signing. Debian 12 x86-64, Git 2.39, Python 3.11."],
+    "05": ["Indonesia", "renew", "Small nonprofit IT administrator. Linux x86-64, rotating duty with colleagues, limited bandwidth. You can operate the attended console but cannot change project policy alone."],
+    "06": ["Egypt", "review", "Arabic-speaking researcher, reads English technical prose. Experienced Linux user, new to hybrid signatures. Personal ARM64 Linux laptop, reviewing a colleague’s x86-64 results."],
+    "07": ["Germany", "review", "Downstream packager. Debian 13 x86-64. Experienced with reproducibility. Builds need machine-readable checks and disposable workers without persistent local disks."],
+    "08": ["United States", "install", "Developer relying on a screen reader and keyboard only. Apple silicon, native CPython 3.15 and recent Git. Prefer linear text and unambiguous status over visual diffs."],
+    "09": ["Chile", "incident", "Small organization’s incident responder. Linux x86-64. On call after an interrupted renewal. Limited access to independent records, can involve the maintainer."],
+    "10": ["New Zealand", "incident", "Experienced maintainer inheriting a project with existing witness configuration. Apple silicon. Familiar with TUF, unfamiliar with this project’s continuity records."]
+  }
+}
