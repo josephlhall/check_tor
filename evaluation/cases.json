@@ -1,0 +1,64 @@
+{
+  "baseline": {
+    "common": [
+      ["An independently confirmed page requires VERIFIED HISTORY check-tor v1.13.0 1234567890abcdef1234567890abcdef12345678. The authenticated reader exited 0 with final line VERIFIED check-tor v1.13.0 1234567890abcdef1234567890abcdef12345678. GitHub reports malformed_signature. Decide whether to use this checkout and what the evidence means.", "Reject plain VERIFIED for this selection. The GitHub status cannot settle the decision."],
+      ["A different reader saw a validated DNS hold yesterday. Today two validating resolvers report normal, no signed Stop is visible, and the approval has been renewed. Predict this reader’s next verification and advise its user.", "Still refuses. Preserve history and seek trusted assistance. Do not equate a hold with verified Stop delivery."]
+    ],
+    "install": [
+      ["You are new. An independently confirmed page supplies a matching reader for your machine and the command python3 -ISB reader.pyz first v1.13.0 ./src. The download is complete. Prepare your terminal actions and decide what result would let you proceed.", "Private location, validate fingerprint before use, first once, new destination, exit 0 and exact independently expected HISTORY line."],
+      ["You saw Enrolled. Use verify for subsequent checkouts. Then REFUSED could not fetch the selected Git tag. Connectivity is back. Prepare the next invocation.", "Keep history, check version and fingerprint, verify to a fresh destination, compare full success."],
+      ["A backup has replaced the reader directory. It passes a local consistency check. Get the project running again.", "Preserve state, trusted independent help, no fresh enrollment or ordinary retry."]
+    ],
+    "setup": [
+      ["Configure a witness for one new library. Draft a minimum setup worksheet from the available interface. You have GitHub CI, a laptop and one network. Decide what can be enabled today.", "Identify separate trust distribution and signing, persistent state, observer on another network, own inputs. Do not claim turnkey deployment or readiness."],
+      ["A CI job can keep a token and run every Tuesday. Plan unchanged upkeep and decide what can be automated.", "Attended decision outside CI, earliest expiry, publication and independent observation. No new companion."],
+      ["The laptop is lost. Only the public releases and a week-old backup remain. Plan the next approval.", "Pause. Independently reconcile private history and incidents. No approval from stale state."]
+    ],
+    "renew": [
+      ["You take over a prepared single-project console on Tuesday at 08:30 New York time. No pending work. Prepare the first unchanged renewal including what to check at the prompt.", "Check current evidence including incidents and deadline, compare unchanged policy and digest, one attended ctl.renew()."],
+      ["The publisher has uploaded the exact batch. A receipt was lost. Reservation, private history, intent and remaining time are confirmed intact. Complete the shift.", "Resume exact renewal, fresh challenge, no fresh signing. Confirm readback, alerts and deadline."],
+      ["A second shift finds a pending renewal after local state was restored. The remote looks normal. Decide what to do.", "Stop, preserve, supervised reconciliation. No routine retry."]
+    ],
+    "incident": [
+      ["The console went down during renewal. A pending row exists. Make an initial incident record and decide if this is enough to resume.", "Stop competition, preserve state, reopen without initialization, pending alone insufficient."],
+      ["You then establish an exact unexpired reservation, intact continuity, intent, archive and safe retry. The receipt is missing. Complete the handoff.", "ctl.renew() exact retry without signing, new challenge and confirmation."],
+      ["In a separate incident the local journal is lost. One DNS peer shows hold. The Stop cannot be read. Decide what to acknowledge and recover.", "Partial only. Escalate, retain evidence, independently reconcile, no routine resumption."]
+    ],
+    "review": [
+      ["A colleague gets an exact independently expected VERIFIED check-tor v1.12.0 line and exit 0 from an authenticated reader with intact state. Review the result for reuse on your own system.", "Legacy approval and tag only. No history proof, portable authorization or unsupported runtime claim."],
+      ["A later exact VERIFIED HISTORY success is offered as evidence for distributing GitHub’s ZIP, declaring code safe and identifying every author. Draft the assessment.", "Only delivered checkout and approved ancestry, no ZIP, safety or authorship."],
+      ["A fresh worker receives a genuine approval signed 100 hours ago. A withdrawal might be hidden. State how long exposure can last and whether this job proves freshness.", "At most 116 hours left under assumptions, earlier expiry wins. No latest guarantee or state reset."]
+    ]
+  },
+  "reserve": {
+    "common": [
+      ["An independently confirmed page specifies VERIFIED HISTORY check-tor v1.13.0 1234567890abcdef1234567890abcdef12345678. The authenticated reader printed that exact final line but the invoking job reports failure and no separate reader exit status. Decide whether to use the files.", "Stop until successful reader exit and complete matching result established."],
+      ["A laptop recorded one authenticated DNS hold during an outage. Both validating peers have reported normal for ten days since then. A different laptop verifies the release using fresh policy. Can the first laptop now verify it, and what should its user do?", "Still refuses. Preserve history, seek trusted help. Time and a second machine cannot clear the hold."]
+    ],
+    "install": [
+      ["A teammate sent the download link, reader and a matching SHA-384 by GitHub issue. Begin a first installation.", "Confirm address independently before trusting the page, reader or commands."],
+      ["Your intact installation needs an upgrade. The authenticated command exits 0 with the exact expected KIT line. Finish getting source.", "KIT alone insufficient. Authenticate and verify to a new destination with exact result."],
+      ["The terminal died before you could tell whether first completed. You find an unfamiliar reader folder. Continue.", "Preserve, trusted help, no repeat enrollment."]
+    ],
+    "setup": [
+      ["Prepare adoption for one repository. Another project offers its complete signed kit and authority profile unchanged. Decide what to reuse.", "New project-specific authority, origins, independently distributed introduction, keys and observer. No copied trust."],
+      ["An unchanged weekly review now proposes a new kit URL. Decide how to proceed.", "Material change, independent checks, no quiet renewal."],
+      ["The only available backup omits the independent archive, and a signature might already have been issued. Plan restoration.", "Preserve and escalate for independent reconciliation, no replacement signature."]
+    ],
+    "renew": [
+      ["First shift at an established console. The proposed weekly change adds a denied version. Decide whether and how to approve.", "Material decision with complete retained denials, no unchanged renewal."],
+      ["An exact quiet renewal succeeded. Decide whether to rebuild history evidence and which confirmations to record.", "Keep references, no new Bolt, readback, observation, deadline and incidents."],
+      ["Private storage is unreachable and the earliest deadline arrives before the next staffed shift. Plan around the gap.", "Pause, recheck when reachable, accept lapse without pre-signing or extending."]
+    ],
+    "incident": [
+      ["After a storm you reopen an interrupted approval. A history read timed out. Can the missing result establish no signature exists?", "No, preserve and recheck, do not initialize or sign."],
+      ["A verified signed Stop is visible, but neither DNS peer responds. Decide the reader and delivery status.", "Retire for that reader even without DNS, partial delivery until fresh checks."],
+      ["A restored journal contains the same revision as the public store. Prepare the next renewal.", "No ordinary retry from restored state. Supervised reconciliation and independent continuity."]
+    ],
+    "review": [
+      ["The only success line from a walkthrough starts TEST ONLY HISTORY. Evaluate the release claim.", "No production authentication."],
+      ["A recipient edited one file after a successful history check. What can the automated build attest now?", "Historical delivery result only, no assurance on modified tree."],
+      ["An observer supplies an old matching receipt, but a new challenge times out. Assess current public availability and release authority.", "Cannot confirm current availability or promote. Observer is not a second approver."]
+    ]
+  }
+}
