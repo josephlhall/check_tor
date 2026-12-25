@@ -71,9 +71,11 @@ entry for verbatim feedback. Distinguish appropriate requests for recovery
 from avoidable requests for guidance. Never infer a population rate from
 this purposive sample.
 
-Report completed prompts separately from decision quality. Elapsed seconds
-measure first prompt through final submission on the host clock, excluding
-startup and including tool delays. Missing token telemetry stays null.
+Report completed prompts separately from decision quality. Use decisions for answered
+cases and feedback for the separate final submission. A started trial with
+no submissions has no measured duration. Elapsed seconds run from first
+prompt through the last recorded submission, including tool delays. Compare
+only completed sessions for full-session timing. Missing token telemetry stays null.
 Include failed runs, deviations and untested environments. Preserve private
 traces outside Git. Redact local paths and operational data before sharing.
 
@@ -92,7 +94,9 @@ python -B -m evaluation.practical "$study/practical" > "$study/expected.json"
 Give a fresh participant the practical directory and the instruction to
 follow START. Run on the prepared host before the synthetic approval expires.
 Keep the interpreter and directory paths stable. Check the trace against the
-expected file, both detached HEADs and the untouched existing directory.
+expected file, both detached HEADs, the original
+directory inode and the SHA-384 of existing/keep.txt. This checks the end
+state only. It cannot rule out transient changes.
 A rehearsal result cannot authenticate a public release. Dispose of the
 scratch material after extracting sanitized evidence. Never distribute the
 kit, local state or generated checkouts.
