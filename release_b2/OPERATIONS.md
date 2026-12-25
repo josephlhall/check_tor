@@ -284,6 +284,12 @@ detailed rules follow in [Interruption and recovery](#interruption-and-recovery)
 | A draft creation, upload, promotion or receipt may have succeeded | Reconcile the remote state and exact evidence. A lost receipt needs a new challenge. Never repeat an ambiguous create request. |
 | Uncertain signing, missing or conflicting records, lost permission, restoration, incident, expiry or unresolved writes | Stop routine processing. Preserve evidence for supervised reconciliation or recovery. |
 
+For a shift handoff, record the original operation, revision, digest, earliest
+deadline, incident evidence, remaining uncertainty and who can check it.
+Keep this record private. For an eligible pending renewal, use `ctl.renew()`
+to resume the existing reservation. Finish the [Tuesday checks](#tuesday-renewal-and-monitoring),
+including a fresh observer response and confirmation that alerts reached a person.
+
 ## Interruption and recovery
 
 1. Stop competing sessions. Preserve the publisher directory, original bare
@@ -296,7 +302,11 @@ detailed rules follow in [Interruption and recovery](#interruption-and-recovery)
 
    - **Temporary read failure.** Pause and recheck the original evidence and
      deadline when the store is reachable. An unavailable read cannot tell
-     you whether a record exists.
+     you whether a record exists. Distinguish a transient outage from
+     `private history requires supervised recovery`. For example, an HTTP
+     401 during a protected private history read can trigger that refusal.
+     Restoring access alone does not clear the continuity record. Preserve
+     it and stop for supervised reconciliation.
    - **Uncertain history.** Stop for supervised reconciliation if a claim has
      no local batch, a private write went unacknowledged, a private manifest
      is missing or conflicting, or you suspect loss or restoration. Never
@@ -339,6 +349,13 @@ detailed rules follow in [Interruption and recovery](#interruption-and-recovery)
    `<project>/emergency/g<generation>/` and the private reader plus
    emergency writer. With a separate durable emergency ledger path call
    `operate.withdraw(site, profile_bytes, root_bytes, ledger, notice_bytes, stop_sha384, emergency_writer, emergency_grants)`.
+   The function checks the public writer scope before it starts recording
+   or delivering the Stop. If that check fails, preserve the failure
+   independently. Do not assume this call recorded retirement, created a
+   private incident record or checked public visibility. Keep routine
+   work stopped. A reader remembers even one validated hold after DNS
+   returns to normal. A hold alone cannot confirm delivery of the Stop.
+
    Attempt both channels even during an outage. Repeat only with identical
    notice bytes. Retain intent, outcome, exact anonymous readback and both
    validating answers. Record any missing private history or unavailable
