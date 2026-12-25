@@ -132,7 +132,7 @@ presence of a download determines which checks apply.
 
 | Git Bolt capability | Requirement here |
 |---|---|
-| Report a partial history or tree when available | Require complete ancestry through every root. Refuse missing objects and shallow boundaries. No lazy retrieval during the calculation or fallback to a tree digest. |
+| Report a partial history or tree when available | Require complete ancestry through every root. Refuse missing objects and incomplete ancestry. A shallow marker alone does not truncate a calculation when every ancestor is present. No lazy retrieval during the calculation or fallback to a tree digest. |
 | Calculate or compare a digest | After initial measurement, require comparison with the authenticated expectation, the full commit ID, the exact profile, the structured check result and successful exit. |
 | Support embedded stamps | Accept an absent or verified stamp under the specified result model. Refuse other results. |
 | Represent a submodule by a Git reference | Refuse release trees containing gitlinks, even when the submodule hasn’t been initialized. |
@@ -185,6 +185,28 @@ You can use Git Bolt independently, or adopt one of these checks in an existing
 release process. This deployment’s authorities, platform kits, storage, incident
 channels and recovery arrangements belong to `check_tor`. Another project needs its
 own trusted starting point.
+
+### Can I start with one project?
+
+Before offering verification to users, write down who can do each job
+and which evidence survives loss of the publishing computer.
+
+1. Establish your own project identity, origins, authorized signers and
+   recovery authority. Keep signing outside CI. Distribute the reader,
+   fingerprints and instructions over an independently trusted channel.
+2. Identify the runtimes you can test and maintain. Prepare your own
+   [measured kits](release_lab/KITS.md) and preserve reader history.
+3. Arrange [separate storage permissions](release_b2/README.md), independent
+   continuity records, a second network for observation and a way to
+   deliver and confirm both emergency signals.
+4. Assign the attended renewal, deadline monitoring and recovery work.
+   [Rehearse offline](release_lab/INTEGRATED.md) with disposable inputs,
+   including loss of the publisher and an interrupted renewal.
+
+With only a laptop and a CI job, you can try the offline lab. Before
+commissioning, resolve missing capabilities and review the deployment
+separately. This repository supplies project-specific procedures and test
+drivers. It has no general-purpose witness setup command.
 
 ## Evidence and implementation
 

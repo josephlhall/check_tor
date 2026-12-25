@@ -171,16 +171,25 @@ an ordinary success into a history result.
 
 ## When to stop
 
+**A hold stays with the reader that saw it.** If the reader reports
+`pending incident hold`, it will keep refusing that generation even after
+both DNS answers return to normal, time passes or the maintainer renews
+approval. A hold alone does not prove that the reader saw a signed Stop.
+A verified Stop permanently retires that generation.
+
+Keep your reader history. Do not start over with `first`. Ask the maintainer
+through a channel you already trust for independent recovery instructions.
+Send only your platform and the sanitized error.
+
 Do not run the checkout if a signature or fingerprint fails to match, an
 approval has expired, evidence is missing or contradictory, or the reader
 reports a hold, withdrawal or retired generation. A retryable failure still
 leaves the checkout unverified. Upgrading cannot clear a withdrawal.
 
 If you lost or restored reader history, suspect a compromise or are unsure
-whether enrollment finished, preserve what remains. Contact the maintainer by
-a method you already trust. Send only your platform and the sanitized error.
-Do not send credentials, the history directory or a
-complete log.
+whether enrollment finished, preserve what remains and seek help through
+the same trusted channel. Never send credentials, the history directory or
+a complete log.
 
 <a name="the-philosophy-behind-release-witness"></a>
 

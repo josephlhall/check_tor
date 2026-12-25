@@ -8,7 +8,7 @@
 | Renew an unchanged approval | [Renew and monitor](#renew-and-monitor) | Are all substantive choices unchanged and the current evidence trustworthy? |
 | Change a kit, location or authority | [Maintain the installation](#maintain-the-installation) and the applicable authority procedure | Which signed inputs, installations and independent instructions have to change together? |
 | Decline further installations of one release | [Selective denial](#selective-denial) | Does the complete denial list preserve every prior denial? |
-| Respond to a suspected emergency | [Resume, withdraw and recover](#resume-withdraw-and-recover) | Stop routine work. Is this a temporary DNS hold or a signed Stop that retires the generation? |
+| Respond to a suspected emergency | [Resume, withdraw and recover](#resume-withdraw-and-recover) | Stop routine work. Have you confirmed the signed Stop and both DNS commitments? |
 | Resume interrupted work | [Resume, withdraw and recover](#resume-withdraw-and-recover) | What was already authorized, signed, reserved and possibly visible? |
 | Recover lost, restored or suspect state | [Resume, withdraw and recover](#resume-withdraw-and-recover) | What independent evidence establishes continuity and incident history? |
 | Interpret a notification | [Alert guide](ALERTS.md) | Did the sender report a failure, or did reports stop arriving? |
@@ -312,10 +312,11 @@ the uncertainty and follow the recovery procedure instead.
   fresh results from the validating peers before acknowledging delivery. A
   remembered observer refusal can block work but cannot prove current
   delivery. Record partial delivery and alert the maintainer while any
-  check is unresolved. A validated hold
-  blocks installation while unresolved. A verified stop retires the
-  generation even during a DNS outage. A late write, renewal or disappearance
-  of the public signal cannot clear a remembered withdrawal.
+  check is unresolved. A reader that validated even one DNS hold keeps
+  refusing that generation. Normal DNS answers, elapsed time and renewal
+  cannot lift the hold. Even a mistaken hold can require deliberate retirement
+  and supervised replacement. A verified Stop retires the generation even
+  during a DNS outage.
 - **Loss, compromise or restoration.** Pause for supervised recovery when
   publisher or observer state is missing, known restored or suspect, or a
   signer, key or role is compromised. Establish the current state against
