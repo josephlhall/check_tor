@@ -114,6 +114,8 @@ class BoltPublicationTests(unittest.TestCase):
             self.s.open()
 
     def test_companion_dependency_receipt_retry_and_quiet_renewal(self):
+        from .test_history_report import reporter
+
         pub = self.open()
         self.activate(pub)
         review, ci, preview = self.release_preview(pub)
@@ -139,12 +141,17 @@ class BoltPublicationTests(unittest.TestCase):
         self.assertEqual(self.git.calls.count(("sign", review.commit)), 1)
         self.assertEqual(len(self.s.sign_log), 3)
 
+        history = reporter(self.s.home / "report", self.s.authority, self.coverage, 3)
+        history.observe(self.s.store.get, clock=lambda: R2 + 3)
         calls, sends = self.git.calls.copy(), len(self.s.store.sends)
         pub = self.open()
         renewal = p.Renewal(review.project, 1, 3, R2 + 4)
         preview = pub.preview_renewal(R2 + 4, renewal.approved_at + self.s.profile["lifetime"])
         renewed = pub.renew(p.Approval.confirm(renewal, preview), R2 + 4)
         self.assertEqual(renewed["commitments"], settled["commitments"])
+        history.observe(self.s.store.get, clock=lambda: R2 + 4)
+        row = history.report()["rows"][-1]
+        self.assertEqual((row["decision"], row["covered"]), ("renewed", [review.version]))
         self.assertEqual(self.git.calls, calls)
         self.assertEqual(len(self.s.store.sends) - sends, 4)
 
