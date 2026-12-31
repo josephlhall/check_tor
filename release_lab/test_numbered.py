@@ -99,6 +99,27 @@ class Discovery(unittest.TestCase):
             self.read(clock=iter((0, 1, 61)).__next__)
         self.assertFalse(self.cache.exists())
 
+    def test_reporter_floor_and_incomplete_successor(self):
+        from .test_history_report import Scenario
+
+        s = Scenario(self.cache.parent)
+        s.record()
+        s.advance()
+        s.publish()
+        seen = []
+
+        def get(name):
+            seen.append(name)
+            if name == "6.snapshot.json":
+                raise OSError("temporary outage")
+            return s.objects.get(name)
+
+        with self.assertRaises(ConnectionError):
+            s.history.observe(get, clock=lambda: s.policy["approved"])
+        self.assertEqual(seen[:2], ["2.root.json", "5.timestamp.json"])
+        self.assertEqual(len(s.history.report()["rows"]), 1)
+        self.assertEqual(s.read()["rows"][-1]["decision"], "renewed")
+
     def test_repeated_dependencies_and_rotation(self):
         root = tuf.validate_anchor(self.a.anchor).signed
         root.version = 2

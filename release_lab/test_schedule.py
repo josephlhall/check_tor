@@ -176,3 +176,19 @@ class Schedule(unittest.TestCase):
         status, signals = schedule.report(monitor, result, checks)
         self.assertIn("expired", status.alerts)
         self.assertTrue(next(item.failed for item in signals if item.event == "renewal"))
+
+    def test_reporter_does_not_clear_a_newer_warning(self):
+        from .test_history_report import Scenario
+
+        s = Scenario(self.home)
+        now = s.record()["observed"]
+        with self.assertRaises(TimeoutError):
+            s.history.observe(s.objects.get, clock=iter([now + 1, now + 61]).__next__)
+        before = s.history.report()
+        self.assertEqual(before["checked"], now)
+        self.assertEqual(before["warning"], now + 1)
+        with self.assertRaisesRegex(ValueError, "delayed"):
+            s.read(now)
+        self.assertEqual(s.history.report(), before)
+        self.assertEqual(s.read(now + 62)["warning"], now + 1)
+        self.assertFalse(self.provider.accepted)
