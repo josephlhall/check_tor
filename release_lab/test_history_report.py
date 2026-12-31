@@ -23,8 +23,12 @@ def reporter(folder, owner, coverage, activation):
 
 
 class Scenario:
-    def __init__(self, folder):
+    def __init__(self, folder, *, native=False):
         self.owner = a = r.Authority()
+        if native:
+            base = "https://store.quince.invalid/file/lab-quince/quince"
+            a.profile.update(metadata_origin=base + "/routine/g1", stop_origin=base + "/emergency/g1",
+                             kit_origin="https://files.quince.invalid/b2api/v2/b2_download_file_by_id")
         first = a.policy()
         legacy = first["releases"][0]
         first["releases"].append(dict(legacy, version="v1.1.0", tag="c" * 40, commit="d" * 40))
