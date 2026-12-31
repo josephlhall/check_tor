@@ -1,0 +1,20 @@
+{
+  "name": "history-example",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "cache": {
+    "enabled": false
+  },
+  "vars": {
+    "HISTORY_ENABLED": "no",
+    "HISTORY_HOST": "history.example.invalid"
+  },
+  "r2_buckets": [
+    {
+      "binding": "HISTORY",
+      "bucket_name": "example-history-only"
+    }
+  ]
+}
