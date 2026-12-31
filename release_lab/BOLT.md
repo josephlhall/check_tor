@@ -1,13 +1,23 @@
 # Release Witness history verification
 
-Generation 1 began using policy v3 on December 23, 2026. The one-time cutover
-is complete. The independently authenticated legacy list contains only
-`v1.12.0`; that release keeps its ordinary verification. Each later covered
-release requires a signed history companion and a check of the delivered files.
-The first such production release remained pending at that evidence cutoff.
-Use the one-time activation procedure below only for a deployment that still
-needs this transition. The [comparison](SOURCE-COMMITMENTS.md) is the dated
-5.1.0 study; this contract uses independently qualified Git Bolt 6.1.0
+Generation 1 adopted policy v3 on December 23, 2026. Only the exact
+v1.12.0 record appears on its independently authenticated legacy list, so
+that release keeps its original `VERIFIED` result. Each later covered
+release requires a signed history companion and a check of the delivered
+files. [v1.13.0](https://github.com/josephlhall/check_tor/releases/tag/v1.13.0)
+was the first release to require both checks. The reader must exit with
+status zero and print the entire expected `VERIFIED HISTORY` line, including
+the full commit ID.
+
+On December 29, 2026, the [first ordinary renewal after v1.13.0](https://github.com/josephlhall/check_tor/issues/144)
+extended approval for both releases. The new policy referred to exactly the
+same signed companion for v1.13.0. The commitment identifies the approved
+history, while the policy limits how long that approval lasts. For a
+checkout today, [run the reader](../VERIFYING.md) to check the evidence again.
+
+The one-time activation procedure below is for deployments that still need
+this transition. The [comparison](SOURCE-COMMITMENTS.md) records the earlier
+5.1.0 study. This contract uses independently qualified Git Bolt 6.1.0
 behavior. The scanner does not require Git Bolt to run.
 
 Four records have distinct roles:

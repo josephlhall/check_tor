@@ -10,9 +10,10 @@ For `check_tor` I also wanted to be able to change my mind about a release after
 signing it. That decision accounts for much of the work I have to do when there’s no
 new code to release.
 
-If you’re trying to [verify a release](VERIFYING.md), start with the user guide. If
-you’re considering doing some of this for your own project, here’s how the pieces fit
-together.
+To [verify a release](VERIFYING.md), start with the user guide. For an
+example of how the checks work together, [follow v1.13.0 through its first
+renewal](https://verify.josephhall.org/how-it-works/). This guide explains
+the design choices and what you’d need to adopt them in your own project.
 
 ## Who has to trust whom?
 
@@ -37,9 +38,10 @@ host can interrupt verification.
 | Is this the approved history? | A separately signed Git Bolt digest and a complete calculation from the release back to the roots. | It doesn’t establish who wrote or reviewed each change. |
 | What actually landed on disk? | Direct comparison with the verified commit before the reader delivers the checkout. | Local changes after that point are outside the check. |
 
-The first two checks apply to all covered releases, including v1.12.0. The two extra
-checks apply to every release after the independently identified legacy list. The
-observation is a check the publisher requires before promotion.
+The reader checks the signature and installation approval for every covered
+release. Starting with v1.13.0, it also verifies the history and the files
+on disk. The publisher uses the observer to check what another network
+can retrieve before promoting a release or confirming a renewal.
 
 ```mermaid
 flowchart TD
@@ -67,7 +69,9 @@ The maintainer puts the tag and draft on GitHub and publishes signed evidence
 separately. The observer reports what it can retrieve. The publisher checks the
 receipt and verifies GitHub’s resulting state separately. The reader brings the two
 sources together with its own trust information, incident checks and retained history.
-It never executes code from the checkout.
+Just before handing over the checkout, the reader checks the emergency
+channels again and confirms that approval hasn’t expired. It never runs
+code from the checkout.
 
 ## What is being signed?
 
@@ -210,13 +214,31 @@ drivers. It has no general-purpose witness setup command.
 
 ## Evidence and implementation
 
-I signed [v1.12.0](https://github.com/josephlhall/check_tor/releases/tag/v1.12.0)
-before adding history verification. The [December commissioning](https://github.com/josephlhall/check_tor/issues/101) included a renewal
-on December 22, 2026. On December 23 I activated policy v3 and distributed Kit 2 and
-five history-capable readers. Fresh enrollment and an upgrade retaining previous
-reader history both verified v1.12.0 on macOS. The first published release requiring
-history verification and the first ordinary renewal carrying its commitment were still
-ahead at that point.
+[v1.12.0](https://github.com/josephlhall/check_tor/releases/tag/v1.12.0)
+predates history verification. The [December commissioning](https://github.com/josephlhall/check_tor/issues/101)
+included a renewal on December 22, 2026. On December 23, the project
+activated policy v3 and distributed Kit 2 and five history-capable readers.
+On macOS, both a fresh enrollment and an upgrade that retained the existing
+reader history verified v1.12.0 under its original rules (`VERIFIED`).
+
+Later that day, new enrollments began using Kit 3 and required policy
+revision 4 or later. Existing Kit 2 enrollments remained supported. If you
+use the revised reader with Kit 2, follow the [upgrade instructions](https://verify.josephhall.org/check_tor/#return)
+with your existing reader history.
+
+[v1.13.0](https://github.com/josephlhall/check_tor/releases/tag/v1.13.0)
+was published on December 23, 2026. It was the first release to require
+`VERIFIED HISTORY`. The installed readers checked its tag, signed companion
+and all 165 files. On December 29, the [first ordinary renewal
+after v1.13.0](https://github.com/josephlhall/check_tor/issues/144) extended
+approval for both releases without changing either commit. The publisher
+and observer confirmed a new policy that kept the original Git Bolt
+commitment. The renewal required no new Bolt calculation, companion
+signature or upload of the companion.
+
+Those checks establish what the readers and observer saw on those dates.
+For a checkout today, [run the reader](VERIFYING.md) to check the approval
+and withdrawal evidence available to you.
 
 These exercises do not establish independent audit, compatibility with every computer,
 reproducible builds or the isolated cost of the two Git Bolt 6.1.0 checks. See the
