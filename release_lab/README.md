@@ -5,17 +5,22 @@
 
 ## Status and documentation map
 
-This directory is the synthetic qualification and engineering record for
-Release Witness. It is not the public installation channel and it does not
-authorize a release. The public reader procedure is [VERIFYING.md](../VERIFYING.md)
-and the design overview is [How Release Witness works](../RELEASE-WITNESS.md).
+This directory documents the engineering work and synthetic exercises behind
+Release Witness. For a checkout today, [verify the release](../VERIFYING.md)
+with the independently distributed reader. A successful rehearsal cannot
+establish current approval. [How Release Witness works](../RELEASE-WITNESS.md)
+explains what the reader can establish.
 
-`v1.12.0` is a historical ordinary-verification release. Generation 1's
-policy-v3, Kit 2 and history-capable reader are deployed; the first production
-release requiring a companion remained pending at the December 23 evidence
-cutoff. None of that alters the meaning of the v1.12.0 result.
-Read [SOURCE-COMMITMENTS.md](SOURCE-COMMITMENTS.md) as a dated experiment and
-[BOLT.md](BOLT.md) as the current transition contract.
+On December 23, 2026, Generation 1 adopted policy v3 and introduced Kit 2
+and five history-capable readers. They preserved the original `VERIFIED`
+result for v1.12.0. Kit 3 followed, with Kit 2 still supported for
+existing enrollments. Later on December 23,
+[v1.13.0](https://github.com/josephlhall/check_tor/releases/tag/v1.13.0)
+became the first release to require `VERIFIED HISTORY`. The
+[December 29, 2026 renewal](https://github.com/josephlhall/check_tor/issues/144)
+extended approval for both releases and kept the signed Git Bolt commitment
+for v1.13.0. Renewing approval left each release’s verification requirements
+unchanged.
 
 The exercises here use synthetic releases and disposable authority. The reader,
 observer and [attended operator](../release_b2/OPERATIONS.md) reuse the checked
@@ -31,11 +36,11 @@ authorized deployment, use the [release guide](../RELEASING.md) and
 [attended operator runbook](../release_b2/OPERATIONS.md). Qualification
 requires independently measured kit inputs.
 
-The [source and history comparison](SOURCE-COMMITMENTS.md) evaluates
-Git Bolt and a SHA-256 snapshot against the v1.12.0 merge. That release
-has neither commitment. The [history transition](BOLT.md) requires a
-separate signed Bolt companion for every subsequent covered release after
-activation. It keeps the existing tag and leaves the snapshot out.
+The [source and history comparison](SOURCE-COMMITMENTS.md) records an earlier
+experiment with Git Bolt and a SHA-256 snapshot of the v1.12.0 merge. That
+release has neither commitment. The [history protocol](BOLT.md) requires a
+separate signed Bolt companion for every subsequent covered release.
+It keeps the existing tag and leaves the snapshot out.
 
 ## Candidate 02 (December 2026 synthetic exercise)
 

@@ -1,14 +1,18 @@
 # Verify a check_tor release
 
-Release Witness downloads the version of `check_tor` you choose and creates a
-fresh Git checkout after its checks succeed. The verification program, called
-the *reader*, never runs the scanner.
+Release Witness helps you get a verified copy of the version of `check_tor`
+you choose. The verification program, called the *reader*, checks the
+signature on the release tag and determines whether the available evidence
+still authorizes installation. Starting with v1.13.0, it also checks the
+Git history leading to the release and compares the files Git wrote to disk
+with the approved commit. It gives you a fresh checkout and never runs the
+scanner.
 
-The reader checks that I signed the release and that it has a valid approval
-under the evidence available to it. Where a release requires it, the reader
-also verifies its Git history and checks the files it put on disk. A successful
-check applies to that version. It cannot tell you whether it is the newest or
-whether the software is safe to run.
+There’s a limit to what the reader can learn. If it hasn’t seen a recent
+withdrawal, [a server could conceal it](https://verify.josephhall.org/how-it-works/#withdrawal)
+by returning an older approval that hasn’t expired. A successful check
+can’t tell you whether you have the newest version or whether the software
+is safe to run.
 
 GitHub’s API may report `malformed_signature` for the hybrid-signed tags
 v1.12.0 and v1.13.0. This means [GitHub could not parse the signature](https://docs.github.com/en/rest/git/tags).
@@ -27,20 +31,23 @@ If verification fails or required evidence is missing, **stop**.
 
 ## What should I see before I run anything?
 
-The command must exit successfully. Compare the **entire final line** with the
-expected result for your chosen release on the independently confirmed
-[installation page](https://verify.josephhall.org/check_tor/), including the
-label, project, version and full commit ID.
+[Confirm the installation address outside GitHub](#before-you-download-anything)
+before using the [installation page](https://verify.josephhall.org/check_tor/)
+for current downloads and the complete expected result. Require the reader
+to exit with status zero. Compare its **entire final line of standard output**
+with the line for your release, including the label, project, version and
+full commit ID. If a [script or agent is helping](https://verify.josephhall.org/check_tor/#agents),
+keep standard error separate so progress messages stay out of the comparison.
 
-| Release | Required beginning of the final line | What succeeded |
+| Release | Required label | What the reader verifies |
 | --- | --- | --- |
 | Earlier than v1.12.0 | No Release Witness result | Those releases were unsigned. |
-| v1.12.0 | `VERIFIED check-tor v1.12.0` | The reader checked the hybrid signature, exact tag and commit, approval and withdrawal evidence. |
-| A release marked for history verification | `VERIFIED HISTORY check-tor` followed by the version | The same checks, plus the signed history commitment, complete ancestry and comparison of the files on disk. |
+| v1.12.0 | `VERIFIED` | The hybrid signature, exact tag and commit, approval and withdrawal evidence. |
+| v1.13.0 | `VERIFIED HISTORY` | The same checks as for v1.12.0, plus the signed history commitment, complete ancestry and comparison of the files on disk. |
 
-For a history-covered release, plain `VERIFIED` is insufficient. Stop if the
-result differs, the command fails or required evidence is missing. The first
-word alone is never enough.
+**v1.13.0 is the first release that requires `VERIFIED HISTORY`.** Stop
+if you see plain `VERIFIED` for that release, any other mismatch, a nonzero
+exit status or missing evidence. You may see several messages along the way.
 
 - `reader.pyz: OK` means the downloaded reader matched the fingerprint you
   checked.
@@ -50,9 +57,11 @@ word alone is never enough.
   release.
 - `TEST ONLY` belongs to a rehearsal. Never rely on it for a real release.
 
-These are observed, sanitized lines from the ordinary v1.12.0 path. They show
-what each stage means; the independently confirmed installation page remains
-the authority for the current command, kit result and complete final line.
+### What the December checks showed
+
+During the [December 23, 2026 release checks](https://github.com/josephlhall/check_tor/issues/144),
+the checksum, enrollment and first checkout of v1.12.0 produced these
+messages.
 
 ```text
 reader.pyz: OK
@@ -60,15 +69,23 @@ Enrolled. Use verify for subsequent checkouts.
 VERIFIED check-tor v1.12.0 3f19c22a26a69f374f6e0341e7797ae727606f24
 ```
 
-An upgrade reports a `KIT` line and does not verify a checkout. This result
-was observed on December 23, 2026.
+Later that day, verification of [v1.13.0](https://github.com/josephlhall/check_tor/releases/tag/v1.13.0)
+finished with this line.
 
 ```text
-KIT check-tor revision 2
+VERIFIED HISTORY check-tor v1.13.0 7542027814be22dcbaf6e2240c57e75f3773ea91
 ```
 
-It is historical, not a value to copy for a later distribution. Use the
-current page's exact kit line after every upgrade.
+On December 29, 2026, the maintainer renewed approval for both releases.
+The new installation policy extended the deadline without changing either
+commit or the signed Git Bolt commitment for v1.13.0. The expected lines
+stayed the same because they identify the source. To find out whether
+the evidence still supports a new checkout, run the reader again.
+
+The kit revision changed during the December 23 checks. An early upgrade
+reported `KIT check-tor revision 2` and a later one reported
+`KIT check-tor revision 3`. Use the installation page for the exact kit
+line to expect today.
 
 The revised reader can refuse before it even opens the kit. For example,
 this diagnostic means the interpreter options were wrong.
@@ -78,19 +95,16 @@ REFUSED run with -ISB
 Use the exact command and matching interpreter from the independently confirmed installation page. Keep the -ISB options.
 ```
 
-No production `VERIFIED HISTORY` line is shown here: on December 23, 2026, the history-capable reader was deployed but no published
-release yet required that result. When one does, use only the full result on
-the independently confirmed installation page.
-
 ## Before you download anything
 
-GitHub hosts the source. I distribute the reader and the current installation
-instructions separately so you can verify source independently of GitHub.
+GitHub hosts the source. The reader and its installation instructions come
+from a separate site so you can check the source independently of GitHub.
 
-Confirm the exact address,
-`https://verify.josephhall.org/check_tor/`, through a channel you already
-trust outside GitHub. A checksum can establish that you downloaded the file
-described on a page. It cannot establish that you are on the right page.
+Before downloading the reader, confirm the exact address
+`https://verify.josephhall.org/check_tor/` with the maintainer, Joseph
+Lorenzo Hall, through a channel you already trust outside GitHub. A checksum
+can establish that you downloaded the file described on a page. It cannot
+establish that you are on the right page.
 
 If you cannot confirm or reach the site, the page says commissioning is in
 progress, or you cannot reconcile conflicting evidence, wait before running
@@ -128,17 +142,19 @@ use or a ZIP or tarball generated by GitHub.
 4. Use the installation page's command for your release. Choose a destination
    that does not exist yet and is outside `~/.release-reader`. Wait for a
    successful exit and compare the complete final line with the page.
-5. Only after the result matches, open the new checkout. If you used
-   `./source`, run `cd ./source` and then `./check_tor.zsh --help`. Help works
-   without Tor. Read the [routing options](README.md#run-your-first-scan)
-   before contacting any sites.
+5. Once the result matches and the command succeeds, open the new checkout.
+   For example, if you used `./source-v1.13.0`, run `cd ./source-v1.13.0`
+   and then `./check_tor.zsh --help`. Help works without Tor. Before
+   contacting any sites, read the [routing options](README.md#run-your-first-scan)
+   in the `README.md` from your verified checkout.
 
 ## Returning to the reader
 
 Once you have seen `Enrolled`, keep `~/.release-reader` and use `verify` for
-another checkout, even if the first Git download failed. Choose a new
-destination each time. If you are unsure whether enrollment finished or your
-history is intact, stop and use the recovery guidance below.
+another checkout. If only the Git download failed, check the version and
+connection, repeat the reader checksum and use `verify` with a new destination.
+If you are unsure whether enrollment finished or your history is intact,
+stop and use the [recovery guidance](#when-to-stop).
 
 Check the current installation page before upgrading. If it calls for a new
 `reader.pyz`, download it and authenticate its fingerprint first. `upgrade`
@@ -162,8 +178,8 @@ an ordinary success into a history result.
 | --- | --- |
 | `existing reader requires independent recovery` after `first` | If you recognize the enrollment and know it is intact, use the returning-user instructions. Otherwise preserve the history and get help. |
 | `authenticated kit update required` | Authenticate the current reader against the independent page, keep your history, run `upgrade`, then retry `verify` with a new destination. |
-| Only the Git fetch failed (`could not fetch the selected Git tag`) | The fetch can fail before a withdrawal check. Check the version and connection. After enrollment, retry `verify` with a new destination. |
-| `public enrollment expired` | Check the current independent instructions and the clock. Retry `first` only if you know enrollment did not finish; otherwise preserve the state and get help. |
+| Only the Git fetch failed (`could not fetch the selected Git tag`) | The fetch can fail before a withdrawal check. Check the version and your connection to GitHub. After `Enrolled`, repeat the reader checksum and use `verify` with a new destination. |
+| `public enrollment expired` | Check the current independent instructions and the clock. Retry `first` only if you know enrollment never finished and there’s no previous history to recover. Otherwise preserve the state and get help. |
 | `public enrollment selection mismatch` | Check the reader against the current independent instructions. Stop if the mismatch persists or enrollment is uncertain. |
 | `unsupported kit runtime` or `unsupported kit libc` | Compare your Python build, architecture and, on Linux, glibc version with the installation page. |
 | A history-covered release reported plain `VERIFIED` | Do not run the checkout. Recheck the release selection, reader fingerprint and expected result. |
@@ -173,9 +189,9 @@ an ordinary success into a history result.
 
 **A hold stays with the reader that saw it.** If the reader reports
 `pending incident hold`, it will keep refusing that generation even after
-both DNS answers return to normal, time passes or the maintainer renews
-approval. A hold alone does not prove that the reader saw a signed Stop.
-A verified Stop permanently retires that generation.
+both DNS answers return to normal. Waiting, upgrading the kit or renewing
+approval won’t clear the hold. The reader can see a hold even if it can’t
+retrieve a signed Stop. A verified Stop permanently retires that generation.
 
 Keep your reader history. Do not start over with `first`. Ask the maintainer
 through a channel you already trust for independent recovery instructions.
@@ -211,9 +227,8 @@ to answer independently of GitHub.
 3. Does the Git history leading to it match the history I approved?
 4. Did Git put the files I approved on your computer?
 
-The first signed release, v1.12.0, addresses the first two questions. The
-current reader also checks the last two for releases that require history
-verification.
+The first signed release, v1.12.0, addresses the first two questions.
+With v1.13.0 the reader checks all four.
 
 ### Why two signature algorithms?
 
@@ -232,11 +247,11 @@ commit. Its kit includes SSH software that understands the hybrid signature.
 Suppose I sign a release on Monday, discover a serious bug on Friday and tell
 everyone to stop using it. Monday's signature can still verify on Saturday.
 
-I also publish a signed, expiring list of releases I approve for installation.
-I use [The Update Framework](https://theupdateframework.io/) to authenticate
-that list and its updates. I can withdraw approval without changing the Git
-tag. A reader that learned the withdrawal refuses the release even if someone
-later removes the notice.
+I publish an *installation policy* that identifies the releases I approve
+and says when that approval expires. I use [The Update Framework](https://theupdateframework.io/)
+to authenticate updates to the policy. That lets me withdraw approval
+without changing the Git tag. A reader that learns of the withdrawal
+remembers it, even if a server later offers an older policy.
 
 ### Why check the Git history?
 
@@ -248,11 +263,12 @@ rewriting project history.
 
 [Git Bolt](https://github.com/servil-software-factory/git-bolt) calculates a
 BLAKE3 digest from files, commit information and history back to the roots. For
-a release that requires this check, I sign a separate record identifying the
-expected digest and release. The reader calculates the digest from the Git
-objects it received and compares the two. It independently knows which earlier
-releases predate the requirement, so omitting a required record stops
-verification.
+a release that requires this check, I sign a separate document called the
+*companion* that binds the expected digest to the release. The reader
+calculates the digest from the Git objects it received and compares it
+with the signed digest. The reader knows independently which releases
+predate this requirement. If someone omits a required companion,
+verification stops.
 
 ### Why check the files again?
 
@@ -263,13 +279,18 @@ working tree. The reader checks paths, file contents, executable bits and
 symbolic-link targets. Missing or unexpected files, including ignored files,
 stop verification.
 
-### What does the witness witness?
+<a name="what-does-the-witness-witness"></a>
 
-Before promoting a GitHub Release, an observer on another network checks what
-public evidence it can retrieve, including incident information and the exact
-approval. I operate the observer too. It adds a second view of the Internet;
-it does not decide which release to approve and your network can see something
-different.
+### What does the observer check?
+
+When I publish a release or renew approval, an observer on another network
+retrieves the public evidence and checks for incident signals. My publishing
+software checks that the observer saw the policy revision, fingerprint and
+expiration I expected. For a new release, I require that confirmation before
+promoting the GitHub draft.
+
+I operate the observer too. It can tell me what was visible from another
+network, but it can’t tell me what you saw or whether I made a good decision.
 
 ### Why do approvals expire?
 
