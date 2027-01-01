@@ -353,6 +353,25 @@ enabling publication.
   prior roots, kits, withdrawals and transition evidence. If an existing
   reader cannot catch up safely, preserve its state for supervised recovery.
 
+#### Confirm the installation address through an independent channel
+
+For routine requests to confirm the reader's installation address, use the
+text replacement shortcut `ct-verify` on Apple devices. Its one-line
+expansion is:
+
+```text
+As the maintainer of check_tor, I confirm the official installation address for its verification reader:  https://verify.josephhall.org/check_tor/  If you already trust this channel as a way to reach me independently of GitHub, compare it with the address in your browser before downloading.
+```
+
+Use the same wording in an existing trusted conversation or on an established
+social account. The recipient must independently trust that channel as a way to
+reach the maintainer. A copy of this text in the repository, a forwarded message
+or a screenshot does not by itself establish that trust. This confirmation
+identifies the installation address; the reader verifies approval of the
+selected release. If the installation address changes, update the shortcut and
+any standing public confirmations as part of the independently authenticated
+transition.
+
 ## Publish an unsigned release only with separate authorization
 
 This is an exception for a separately authorized release. It is not a fallback
